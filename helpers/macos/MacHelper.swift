@@ -275,15 +275,15 @@ func cmdFocusWindow(pid: Int32) {
 }
 
 final class BlurBorderView: NSVisualEffectView {
-    var borderThickness: CGFloat = 12
-    var cornerRadius: CGFloat = 14
+    var borderThickness: CGFloat = 14
+    var cornerRadius: CGFloat = 16
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         material = .hudWindow
         blendingMode = .behindWindow
         state = .active
-        appearance = NSAppearance(named: .darkAqua)
+        appearance = NSAppearance(named: .aqua)
         wantsLayer = true
     }
 
@@ -313,7 +313,7 @@ final class BlurBorderView: NSVisualEffectView {
 
 final class OverlayView: NSView {
     var labelText: String = "my-pc-agent"
-    var borderThickness: CGFloat = 12
+    var borderThickness: CGFloat = 14
     var showCursor: Bool = false
     var cursorPos: CGPoint = .zero
     var targetCursorPos: CGPoint = .zero
@@ -326,47 +326,47 @@ final class OverlayView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
 
-        // Subtle breathing glow factor (0.82 .. 1.08)
+        // Subtle breathing white glow (0.82 .. 1.08)
         let pulse = 0.95 + 0.13 * sin(breathPhase)
 
-        // Layered dark grey vignette glow around the border (soft blur illusion)
+        // Soft white frosted blur glow around the entire screen/window border
         let layers: [(CGFloat, CGFloat)] = [
-            (26, 0.09),
-            (18, 0.17),
-            (12, 0.28),
-            (6, 0.44),
+            (30, 0.08),
+            (22, 0.14),
+            (14, 0.24),
+            (7, 0.38),
         ]
         for (inset, alpha) in layers {
             let rect = bounds.insetBy(dx: inset / 2, dy: inset / 2)
             guard rect.width > 4 && rect.height > 4 else { continue }
-            let path = NSBezierPath(roundedRect: rect, xRadius: 14, yRadius: 14)
+            let path = NSBezierPath(roundedRect: rect, xRadius: 16, yRadius: 16)
             path.lineWidth = inset
-            NSColor(calibratedWhite: 0.07, alpha: min(0.85, alpha * pulse)).setStroke()
+            NSColor(calibratedWhite: 1.0, alpha: min(0.75, alpha * pulse)).setStroke()
             path.stroke()
         }
 
-        // Crisp subtle grey/white inner rim
-        let rimPath = NSBezierPath(roundedRect: bounds.insetBy(dx: borderThickness, dy: borderThickness), xRadius: 12, yRadius: 12)
-        rimPath.lineWidth = 1.8
-        NSColor(calibratedWhite: 0.80, alpha: min(0.9, 0.58 * pulse)).setStroke()
+        // Crisp bright white inner rim
+        let rimPath = NSBezierPath(roundedRect: bounds.insetBy(dx: borderThickness, dy: borderThickness), xRadius: 14, yRadius: 14)
+        rimPath.lineWidth = 2.0
+        NSColor(calibratedWhite: 1.0, alpha: min(0.95, 0.72 * pulse)).setStroke()
         rimPath.stroke()
 
-        // Optional target element highlight box (fades out cleanly)
+        // Optional target element highlight box
         if let hRect = highlightRect, highlightAlpha > 0.02 {
             let box = NSBezierPath(roundedRect: hRect.insetBy(dx: -3, dy: -3), xRadius: 8, yRadius: 8)
-            NSColor(calibratedRed: 0.65, green: 0.82, blue: 1.0, alpha: 0.14 * highlightAlpha).setFill()
+            NSColor(calibratedWhite: 1.0, alpha: 0.16 * highlightAlpha).setFill()
             box.fill()
-            box.lineWidth = 2.0
-            NSColor(calibratedRed: 0.78, green: 0.90, blue: 1.0, alpha: 0.82 * highlightAlpha).setStroke()
+            box.lineWidth = 2.2
+            NSColor(calibratedWhite: 1.0, alpha: 0.90 * highlightAlpha).setStroke()
             box.stroke()
         }
 
-        // Frosted dark status pill centered at the top
+        // Frosted white-tinted status pill centered at the top
         if !labelText.isEmpty {
             let displayText = "✦  \(labelText)  ·  Esc to stop"
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: NSFont.systemFont(ofSize: 12, weight: .semibold),
-                .foregroundColor: NSColor(calibratedWhite: 0.96, alpha: 0.96),
+                .foregroundColor: NSColor(calibratedWhite: 0.10, alpha: 0.95),
             ]
             let size = (displayText as NSString).size(withAttributes: attrs)
             let pillW = size.width + 26
@@ -378,16 +378,16 @@ final class OverlayView: NSView {
 
             NSGraphicsContext.saveGraphicsState()
             let shadow = NSShadow()
-            shadow.shadowColor = NSColor(calibratedWhite: 0.0, alpha: 0.55)
-            shadow.shadowBlurRadius = 10
+            shadow.shadowColor = NSColor(calibratedWhite: 0.0, alpha: 0.25)
+            shadow.shadowBlurRadius = 12
             shadow.shadowOffset = NSSize(width: 0, height: -2)
             shadow.set()
-            NSColor(calibratedWhite: 0.11, alpha: 0.88).setFill()
+            NSColor(calibratedWhite: 0.97, alpha: 0.88).setFill()
             pill.fill()
             NSGraphicsContext.restoreGraphicsState()
 
-            NSColor(calibratedWhite: 0.68, alpha: 0.45).setStroke()
-            pill.lineWidth = 1.0
+            NSColor(calibratedWhite: 1.0, alpha: 0.90).setStroke()
+            pill.lineWidth = 1.2
             pill.stroke()
 
             (displayText as NSString).draw(at: NSPoint(x: pillRect.minX + 13, y: pillRect.minY + 6), withAttributes: attrs)
@@ -398,10 +398,10 @@ final class OverlayView: NSView {
             let tip = cursorPos
             if rippleProgress < 1.0 {
                 let r = 8 + rippleProgress * 30
-                let alpha = (1.0 - rippleProgress) * 0.78
+                let alpha = (1.0 - rippleProgress) * 0.85
                 let ring = NSBezierPath(ovalIn: NSRect(x: tip.x - r, y: tip.y - r, width: r * 2, height: r * 2))
-                ring.lineWidth = 2.4
-                NSColor(calibratedWhite: 0.94, alpha: alpha).setStroke()
+                ring.lineWidth = 2.6
+                NSColor(calibratedWhite: 1.0, alpha: alpha).setStroke()
                 ring.stroke()
             }
 
@@ -418,7 +418,7 @@ final class OverlayView: NSView {
 
             NSGraphicsContext.saveGraphicsState()
             let arrowShadow = NSShadow()
-            arrowShadow.shadowColor = NSColor(calibratedWhite: 0.0, alpha: 0.65)
+            arrowShadow.shadowColor = NSColor(calibratedWhite: 0.0, alpha: 0.55)
             arrowShadow.shadowBlurRadius = 7
             arrowShadow.shadowOffset = NSSize(width: 1, height: -2)
             arrowShadow.set()
@@ -426,10 +426,115 @@ final class OverlayView: NSView {
             arrow.fill()
             NSGraphicsContext.restoreGraphicsState()
 
-            NSColor(calibratedWhite: 0.99, alpha: 0.96).setStroke()
-            arrow.lineWidth = 1.6
+            NSColor(calibratedWhite: 1.0, alpha: 0.98).setStroke()
+            arrow.lineWidth = 1.8
             arrow.stroke()
         }
+    }
+}
+
+final class PipPreviewView: NSView {
+    var previewImage: NSImage? = nil
+    var appTitle: String = "AI Working"
+    var statusText: String = "Running..."
+    var pulsePhase: CGFloat = 0.0
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        let card = NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 2), xRadius: 14, yRadius: 14)
+
+        NSGraphicsContext.saveGraphicsState()
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor(calibratedWhite: 0.0, alpha: 0.35)
+        shadow.shadowBlurRadius = 14
+        shadow.shadowOffset = NSSize(width: 0, height: -3)
+        shadow.set()
+        NSColor(calibratedWhite: 0.97, alpha: 0.92).setFill()
+        card.fill()
+        NSGraphicsContext.restoreGraphicsState()
+
+        NSColor(calibratedWhite: 1.0, alpha: 0.95).setStroke()
+        card.lineWidth = 1.5
+        card.stroke()
+
+        // Thumbnail preview area
+        let thumbRect = NSRect(x: 8, y: 8, width: bounds.width - 16, height: bounds.height - 44)
+        let thumbPath = NSBezierPath(roundedRect: thumbRect, xRadius: 8, yRadius: 8)
+        NSGraphicsContext.saveGraphicsState()
+        thumbPath.addClip()
+        NSColor(calibratedWhite: 0.12, alpha: 0.92).setFill()
+        thumbRect.fill()
+        if let img = previewImage {
+            img.draw(in: thumbRect, from: .zero, operation: .sourceOver, fraction: 1.0)
+        }
+        NSGraphicsContext.restoreGraphicsState()
+
+        // Header pulsing dot + title
+        let dotAlpha = 0.55 + 0.45 * sin(pulsePhase)
+        let dot = NSBezierPath(ovalIn: NSRect(x: 12, y: bounds.height - 24, width: 9, height: 9))
+        NSColor(calibratedRed: 0.16, green: 0.72, blue: 0.42, alpha: dotAlpha).setFill()
+        dot.fill()
+
+        let titleAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 11, weight: .bold),
+            .foregroundColor: NSColor(calibratedWhite: 0.10, alpha: 0.95),
+        ]
+        let shortTitle = String(appTitle.prefix(26))
+        (shortTitle as NSString).draw(at: NSPoint(x: 26, y: bounds.height - 26), withAttributes: titleAttrs)
+
+        let subAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 10, weight: .medium),
+            .foregroundColor: NSColor(calibratedWhite: 0.35, alpha: 0.92),
+        ]
+        let shortStatus = String(statusText.prefix(20))
+        let subSize = (shortStatus as NSString).size(withAttributes: subAttrs)
+        (shortStatus as NSString).draw(at: NSPoint(x: bounds.width - subSize.width - 12, y: bounds.height - 25), withAttributes: subAttrs)
+    }
+}
+
+private func buildPipWindow(screenFrame: NSRect) -> (NSWindow, PipPreviewView) {
+    let w: CGFloat = 290
+    let h: CGFloat = 190
+    let rect = NSRect(x: screenFrame.width - w - 24, y: 24, width: w, height: h)
+    let window = NSWindow(
+        contentRect: rect,
+        styleMask: .borderless,
+        backing: .buffered,
+        defer: false
+    )
+    window.isOpaque = false
+    window.backgroundColor = .clear
+    window.ignoresMouseEvents = true
+    window.level = .screenSaver
+    window.collectionBehavior = [.canJoinAllSpaces, .transient, .ignoresCycle]
+    window.hasShadow = false
+
+    let pipView = PipPreviewView(frame: NSRect(origin: .zero, size: rect.size))
+    window.contentView = pipView
+    return (window, pipView)
+}
+
+private func captureWindowThumbnail(_ windowId: UInt32, completion: @escaping (NSImage?) -> Void) {
+    guard windowId > 0 else {
+        completion(nil)
+        return
+    }
+    DispatchQueue.global(qos: .utility).async {
+        let tmpPath = "/tmp/my_pc_agent_pip.png"
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        proc.arguments = ["-l", String(windowId), "-x", "-o", "-t", "jpg", tmpPath]
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        do {
+            try proc.run()
+            proc.waitUntilExit()
+            if proc.terminationStatus == 0, let img = NSImage(contentsOfFile: tmpPath) {
+                DispatchQueue.main.async { completion(img) }
+                return
+            }
+        } catch {}
+        DispatchQueue.main.async { completion(nil) }
     }
 }
 
@@ -504,13 +609,19 @@ func cmdOverlayDaemon(stateFile: String) {
     window.alphaValue = 0.0
     window.orderFrontRegardless()
 
+    let (pipWindow, pipView) = buildPipWindow(screenFrame: screenFrame)
+    pipWindow.alphaValue = 0.0
+    pipWindow.orderFrontRegardless()
+
     var lastClickSeq = 0
-    var lastActivityAt = Date()
     var lastStateMod = Date.distantPast
-    var lastFrame = screenFrame
+    var lastPreviewAt = Date.distantPast
+    var targetWindowId: UInt32 = 0
     var isVisible = false
-    var autoFaded = false
     let stateURL = URL(fileURLWithPath: stateFile)
+
+    // Always cover the full screen with the white frosted blur border.
+    blur.updateMask()
 
     let pollTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { _ in
         if let attrs = try? FileManager.default.attributesOfItem(atPath: stateFile),
@@ -519,8 +630,6 @@ func cmdOverlayDaemon(stateFile: String) {
            let data = try? Data(contentsOf: stateURL),
            let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             lastStateMod = modDate
-            lastActivityAt = Date()
-            autoFaded = false
 
             if let stop = obj["stop"] as? Bool, stop {
                 app.terminate(nil)
@@ -530,23 +639,15 @@ func cmdOverlayDaemon(stateFile: String) {
             let visible = (obj["visible"] as? Bool) ?? true
             if let label = obj["label"] as? String {
                 view.labelText = label
+                pipView.statusText = label
             }
-
-            if let x = obj["x"] as? Double,
-               let y = obj["y"] as? Double,
-               let w = obj["w"] as? Double,
-               let h = obj["h"] as? Double,
-               w > 40, h > 40 {
-                let flippedY = screenFrame.height - y - h
-                let targetRect = NSRect(x: x, y: flippedY, width: w, height: h)
-                if abs(targetRect.origin.x - lastFrame.origin.x) > 1 ||
-                   abs(targetRect.origin.y - lastFrame.origin.y) > 1 ||
-                   abs(targetRect.size.width - lastFrame.size.width) > 1 ||
-                   abs(targetRect.size.height - lastFrame.size.height) > 1 {
-                    lastFrame = targetRect
-                    window.setFrame(targetRect, display: true)
-                    blur.updateMask()
-                }
+            if let appName = obj["app_name"] as? String, !appName.isEmpty {
+                pipView.appTitle = appName
+            }
+            if let widStr = obj["window_id"] as? String, let wid = UInt32(widStr) {
+                targetWindowId = wid
+            } else if let widInt = obj["window_id"] as? Int, widInt > 0 {
+                targetWindowId = UInt32(widInt)
             }
 
             if let hr = obj["highlight_rect"] as? [Double], hr.count == 4, hr[2] > 0, hr[3] > 0 {
@@ -579,36 +680,24 @@ func cmdOverlayDaemon(stateFile: String) {
                 view.clickScale = 0.84
             }
 
-            if visible != isVisible || autoFaded {
+            // No auto-hide: stays visible continuously until visible=false is sent.
+            if visible != isVisible {
                 isVisible = visible
                 NSAnimationContext.runAnimationGroup { ctx in
                     ctx.duration = 0.18
                     window.animator().alphaValue = visible ? 1.0 : 0.0
-                }
-            } else if visible && window.alphaValue < 0.99 {
-                NSAnimationContext.runAnimationGroup { ctx in
-                    ctx.duration = 0.18
-                    window.animator().alphaValue = 1.0
+                    pipWindow.animator().alphaValue = (visible && targetWindowId > 0) ? 1.0 : 0.0
                 }
             }
         }
 
-        // Auto-fade softly when idle for >3.0s so overlay never lingers distractingly
-        if isVisible && !autoFaded && Date().timeIntervalSince(lastActivityAt) > 3.0 {
-            autoFaded = true
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.45
-                window.animator().alphaValue = 0.0
-            }
-        }
-
-        // Smooth breathing glow, ease-out cursor glide, click press bounce, ripple & highlight fade
-        if isVisible && !autoFaded {
-            view.breathPhase += 0.06
+        if isVisible {
+            view.breathPhase += 0.055
+            pipView.pulsePhase += 0.09
             if view.showCursor {
                 let dx = view.targetCursorPos.x - view.cursorPos.x
                 let dy = view.targetCursorPos.y - view.cursorPos.y
-                view.cursorPos = CGPoint(x: view.cursorPos.x + dx * 0.22, y: view.cursorPos.y + dy * 0.22)
+                view.cursorPos = CGPoint(x: view.cursorPos.x + dx * 0.24, y: view.cursorPos.y + dy * 0.24)
             }
             if view.rippleProgress < 1.0 {
                 view.rippleProgress = min(1.0, view.rippleProgress + 0.042)
@@ -620,6 +709,20 @@ func cmdOverlayDaemon(stateFile: String) {
                 view.highlightAlpha = max(0.0, view.highlightAlpha - 0.025)
             }
             view.needsDisplay = true
+
+            // Update mini PiP thumbnail asynchronously every ~0.55s without blocking UI
+            if targetWindowId > 0 && Date().timeIntervalSince(lastPreviewAt) > 0.55 {
+                lastPreviewAt = Date()
+                captureWindowThumbnail(targetWindowId) { thumb in
+                    if let img = thumb {
+                        pipView.previewImage = img
+                        pipView.needsDisplay = true
+                    }
+                    if isVisible && pipWindow.alphaValue < 0.99 {
+                        pipWindow.alphaValue = 1.0
+                    }
+                }
+            }
         }
     }
     RunLoop.main.add(pollTimer, forMode: .common)

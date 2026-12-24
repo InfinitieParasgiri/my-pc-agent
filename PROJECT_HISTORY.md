@@ -58,3 +58,10 @@
 - **UI Polish:** Upgraded `OverlayView` in `MacHelper.swift` with subtle breathing edge glow, target element highlight box (`highlight_rect`), click-press bounce scale animation, auto-fade after 3s idle, file-mtime skip check to save CPU, and live `Step X/Y · <action>` pill updates + auto-refocus guard inside `run_steps`.
 - **Files modified:** `helpers/macos/MacHelper.swift`, `backends/base.py`, `backends/macos.py`, `my_pc_agent.py`, `PROJECT_HISTORY.md`.
 - **Verification:** Recompiled & ad-hoc signed `my_pc_agent_macos` (0 warnings); `py_compile` passed; `unittest` 12/12 passed; synced to global plugin.
+
+## 2026-12-24 — White Blur Border, No Auto-Hide, Mini PiP Preview, Faster `_done()`
+- **UI:** Switched `BlurBorderView` & `OverlayView` in `helpers/macos/MacHelper.swift` to a **white frosted blur glow** border around the full screen with a frosted white status pill (`✦ <action> · Esc to stop`). **Removed 3s auto-hide** so the overlay stays visible continuously until `visible=false` or `stop=true`.
+- **Background PiP Preview:** Added `PipPreviewView` floating click-through mini preview card (bottom-right, 290x190) showing a live thumbnail of the target window (captured asynchronously via `screencapture -l` on a background queue), pulsing green active dot, app name, and current status.
+- **Speed:** Reduced `_done()` post-action sleep in `my_pc_agent.py` from `0.8s` to `0.15s`.
+- **Files modified:** `helpers/macos/MacHelper.swift`, `backends/macos.py`, `my_pc_agent.py`, `PROJECT_HISTORY.md`.
+- **Verification:** Recompiled & ad-hoc signed `my_pc_agent_macos` (0 warnings); `py_compile` passed; `unittest` 12/12 passed; synced to global plugin.

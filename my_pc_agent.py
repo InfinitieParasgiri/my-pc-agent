@@ -43,7 +43,7 @@ def _look() -> Image:
 def _done(message: str, include_screenshot: bool = True):
     logger.info(message)
     if include_screenshot:
-        time.sleep(0.8)
+        time.sleep(0.15)
         return [message, _look()]
     return message
 

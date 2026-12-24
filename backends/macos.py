@@ -342,7 +342,16 @@ class MacOSBackend(DesktopBackend):
             win = self.find_window(window_id) if window_id else self.get_active_window()
             if win:
                 x, y, w, h = win.bounds
-                self._overlay_state.update({"x": x, "y": y, "w": w, "h": h})
+                self._overlay_state.update({
+                    "x": x,
+                    "y": y,
+                    "w": w,
+                    "h": h,
+                    "window_id": str(win.window_id),
+                    "app_name": win.app_name or win.title or "Working...",
+                })
+        else:
+            self._overlay_state.pop("window_id", None)
         self._write_overlay_state()
         return True
 
