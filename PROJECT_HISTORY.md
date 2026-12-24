@@ -42,3 +42,19 @@
 - **Files modified:** `helpers/macos/MacHelper.swift`, `backends/base.py`, `backends/macos.py`, `helpers/windows/WinCuaHelper.cs`, `PROJECT_HISTORY.md`.
 - **Verification:** Recompiled `my_pc_agent_macos` with 0 warnings; `python3 -m py_compile` passed; `unittest` 12/12 passed; synced to `~/.gemini/config/plugins/my-pc-agent/`.
 - **Pending tasks:** Commit & push updates to GitHub and restart Antigravity so `uvx` loads the updated backends.
+
+## 2026-12-24 — Fix macOS Helper Code Signature & Verify Live 25s Demo
+- **Root cause:** Overwriting `my_pc_agent_macos` in place invalidated macOS arm64 ad-hoc code signature (`EXIT=137`), causing `capabilities` to show `permissions: null`.
+- **Fix:** Replaced & re-signed the binary with `codesign --force --sign -`, and updated `helpers/macos/build.sh` to always ad-hoc sign after compiling.
+- **Verification:** `capabilities` returned all `true`; live 25s `run_steps` batch (10/10 steps: `focus_window`, `wait`, `scroll`, `click`) opened **"Change Your Brain: Neuroscientist Dr. Andrew Huberman"** in Brave with dark blur overlay & smooth AI arrow, then cleanly hid overlay.
+
+## 2026-12-24 — Hide macOS Python Dock Icon
+- **Feature:** Added `_hide_dock_icon()` in `backends/macos.py` using `ctypes` (`NSApplication.setActivationPolicy_(2)` / `.prohibited`) at startup and after `pyautogui` initializes so the Python rocket icon no longer appears in the macOS Dock.
+- **Files modified:** `backends/macos.py`, `PROJECT_HISTORY.md`.
+- **Verification:** `py_compile`, `_hide_dock_icon()` smoke test, and `unittest` 12/12 passed; synced to global plugin.
+
+## 2026-12-24 — Native CGEvent, Persistent Daemon, & Polished Overlay UI
+- **Speed:** Added persistent stdin/stdout JSON-RPC `daemon` mode in `helpers/macos/MacHelper.swift` and `_rpc()` client in `backends/macos.py`, routing `permissions`, `list-windows`, `focus-window`, `ax-tree`, `ax-press`, `ax-set-value`, and native `CGEvent` input (`click`, `scroll`, `type` with Unicode support) through one warm helper process (no `pyautogui` Dock icon).
+- **UI Polish:** Upgraded `OverlayView` in `MacHelper.swift` with subtle breathing edge glow, target element highlight box (`highlight_rect`), click-press bounce scale animation, auto-fade after 3s idle, file-mtime skip check to save CPU, and live `Step X/Y · <action>` pill updates + auto-refocus guard inside `run_steps`.
+- **Files modified:** `helpers/macos/MacHelper.swift`, `backends/base.py`, `backends/macos.py`, `my_pc_agent.py`, `PROJECT_HISTORY.md`.
+- **Verification:** Recompiled & ad-hoc signed `my_pc_agent_macos` (0 warnings); `py_compile` passed; `unittest` 12/12 passed; synced to global plugin.

@@ -312,9 +312,29 @@ def run_steps(steps: List[Dict[str, Any]], stop_on_error: bool = True, return_di
         raise ValueError(f"Too many steps ({len(steps)} > max {policy.max_steps_per_batch})")
 
     results: List[Dict[str, Any]] = []
+    pinned_window_id: Optional[str] = None
     for idx, step in enumerate(steps, start=1):
         try:
             canceller.check()
+            action_name = str(step.get("action", "")).strip().lower()
+            backend.update_overlay_label(f"Step {idx}/{len(steps)} · {action_name}")
+            if action_name == "focus_window":
+                pinned_window_id = str(step["window_id"])
+            elif pinned_window_id and action_name in {"click", "type_at", "scroll", "press_keys"}:
+                active = backend.get_active_window()
+                if active and str(active.window_id) != pinned_window_id:
+                    backend.focus_window(pinned_window_id)
+            if action_name in {"click_element", "set_element_value"}:
+                elem = ax_tracker.get_element(str(step.get("ref", "")))
+                if elem is not None:
+                    cx, cy = elem.center
+                    backend.show_agent_cursor(
+                        cx,
+                        cy,
+                        label=f"Step {idx}/{len(steps)} · {action_name}",
+                        is_click=True,
+                        highlight_bounds=elem.bounds,
+                    )
             summary = _execute_step(step)
             logger.info("Batch step %d/%d ok: %s", idx, len(steps), summary)
             results.append({"step": idx, "ok": True, "summary": summary})
@@ -327,6 +347,8 @@ def run_steps(steps: List[Dict[str, Any]], stop_on_error: bool = True, return_di
             results.append({"step": idx, "ok": False, "error": str(exc)})
             if stop_on_error:
                 break
+
+    backend.update_overlay_label(f"Done · {sum(1 for r in results if r.get('ok'))}/{len(steps)}")
 
     payload: Dict[str, Any] = {
         "completed": sum(1 for r in results if r.get("ok")),

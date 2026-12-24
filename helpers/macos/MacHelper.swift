@@ -64,6 +64,66 @@ func axActions(_ element: AXUIElement) -> [String] {
     return list
 }
 
+// MARK: - Native CGEvent Input Helpers
+
+func cgClick(x: Double, y: Double, doubleClick: Bool) -> Bool {
+    let pt = CGPoint(x: x, y: y)
+    guard let src = CGEventSource(stateID: .hidSystemState) else { return false }
+    let clicks = doubleClick ? 2 : 1
+    for i in 1...clicks {
+        guard let down = CGEvent(mouseEventSource: src, mouseType: .leftMouseDown, mouseCursorPosition: pt, mouseButton: .left),
+              let up = CGEvent(mouseEventSource: src, mouseType: .leftMouseUp, mouseCursorPosition: pt, mouseButton: .left) else {
+            return false
+        }
+        down.setIntegerValueField(.mouseEventClickState, value: Int64(i))
+        up.setIntegerValueField(.mouseEventClickState, value: Int64(i))
+        down.post(tap: .cghidEventTap)
+        usleep(35_000)
+        up.post(tap: .cghidEventTap)
+        if i < clicks { usleep(50_000) }
+    }
+    return true
+}
+
+func cgScroll(x: Double, y: Double, notches: Int32) -> Bool {
+    let pt = CGPoint(x: x, y: y)
+    guard let src = CGEventSource(stateID: .hidSystemState) else { return false }
+    if let move = CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: pt, mouseButton: .left) {
+        move.post(tap: .cghidEventTap)
+    }
+    let steps = 4
+    let perStep = notches * 3
+    for _ in 0..<steps {
+        guard let ev = CGEvent(scrollWheelEvent2Source: src, units: .line, wheelCount: 1, wheel1: perStep, wheel2: 0, wheel3: 0) else {
+            return false
+        }
+        ev.post(tap: .cghidEventTap)
+        usleep(18_000)
+    }
+    return true
+}
+
+func cgTypeText(_ text: String) -> Bool {
+    guard let src = CGEventSource(stateID: .hidSystemState) else { return false }
+    let utf16 = Array(text.utf16)
+    var index = 0
+    while index < utf16.count {
+        let chunkEnd = min(index + 16, utf16.count)
+        let chunk = Array(utf16[index..<chunkEnd])
+        guard let down = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: true),
+              let up = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: false) else {
+            return false
+        }
+        down.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: chunk)
+        up.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: chunk)
+        down.post(tap: .cghidEventTap)
+        up.post(tap: .cghidEventTap)
+        usleep(12_000)
+        index = chunkEnd
+    }
+    return true
+}
+
 // MARK: - Commands
 
 func cmdPermissions() {
@@ -258,38 +318,55 @@ final class OverlayView: NSView {
     var cursorPos: CGPoint = .zero
     var targetCursorPos: CGPoint = .zero
     var rippleProgress: CGFloat = 1.0  // 0..1 expanding click ripple
+    var clickScale: CGFloat = 1.0      // brief press-down animation
+    var breathPhase: CGFloat = 0.0     // subtle breathing edge glow
+    var highlightRect: NSRect? = nil   // target element highlight box
+    var highlightAlpha: CGFloat = 0.0
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
 
+        // Subtle breathing glow factor (0.82 .. 1.08)
+        let pulse = 0.95 + 0.13 * sin(breathPhase)
+
         // Layered dark grey vignette glow around the border (soft blur illusion)
         let layers: [(CGFloat, CGFloat)] = [
-            (24, 0.10),
-            (18, 0.18),
-            (12, 0.30),
-            (6, 0.45),
+            (26, 0.09),
+            (18, 0.17),
+            (12, 0.28),
+            (6, 0.44),
         ]
         for (inset, alpha) in layers {
             let rect = bounds.insetBy(dx: inset / 2, dy: inset / 2)
             guard rect.width > 4 && rect.height > 4 else { continue }
             let path = NSBezierPath(roundedRect: rect, xRadius: 14, yRadius: 14)
             path.lineWidth = inset
-            NSColor(calibratedWhite: 0.08, alpha: alpha).setStroke()
+            NSColor(calibratedWhite: 0.07, alpha: min(0.85, alpha * pulse)).setStroke()
             path.stroke()
         }
 
         // Crisp subtle grey/white inner rim
         let rimPath = NSBezierPath(roundedRect: bounds.insetBy(dx: borderThickness, dy: borderThickness), xRadius: 12, yRadius: 12)
         rimPath.lineWidth = 1.8
-        NSColor(calibratedWhite: 0.78, alpha: 0.65).setStroke()
+        NSColor(calibratedWhite: 0.80, alpha: min(0.9, 0.58 * pulse)).setStroke()
         rimPath.stroke()
+
+        // Optional target element highlight box (fades out cleanly)
+        if let hRect = highlightRect, highlightAlpha > 0.02 {
+            let box = NSBezierPath(roundedRect: hRect.insetBy(dx: -3, dy: -3), xRadius: 8, yRadius: 8)
+            NSColor(calibratedRed: 0.65, green: 0.82, blue: 1.0, alpha: 0.14 * highlightAlpha).setFill()
+            box.fill()
+            box.lineWidth = 2.0
+            NSColor(calibratedRed: 0.78, green: 0.90, blue: 1.0, alpha: 0.82 * highlightAlpha).setStroke()
+            box.stroke()
+        }
 
         // Frosted dark status pill centered at the top
         if !labelText.isEmpty {
             let displayText = "✦  \(labelText)  ·  Esc to stop"
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: NSFont.systemFont(ofSize: 12, weight: .semibold),
-                .foregroundColor: NSColor(calibratedWhite: 0.96, alpha: 0.95),
+                .foregroundColor: NSColor(calibratedWhite: 0.96, alpha: 0.96),
             ]
             let size = (displayText as NSString).size(withAttributes: attrs)
             let pillW = size.width + 26
@@ -305,50 +382,51 @@ final class OverlayView: NSView {
             shadow.shadowBlurRadius = 10
             shadow.shadowOffset = NSSize(width: 0, height: -2)
             shadow.set()
-            NSColor(calibratedWhite: 0.12, alpha: 0.86).setFill()
+            NSColor(calibratedWhite: 0.11, alpha: 0.88).setFill()
             pill.fill()
             NSGraphicsContext.restoreGraphicsState()
 
-            NSColor(calibratedWhite: 0.65, alpha: 0.45).setStroke()
+            NSColor(calibratedWhite: 0.68, alpha: 0.45).setStroke()
             pill.lineWidth = 1.0
             pill.stroke()
 
             (displayText as NSString).draw(at: NSPoint(x: pillRect.minX + 13, y: pillRect.minY + 6), withAttributes: attrs)
         }
 
-        // Smooth custom AI arrow + click ripple
+        // Smooth custom AI arrow + click ripple + subtle press scale
         if showCursor {
             let tip = cursorPos
             if rippleProgress < 1.0 {
-                let r = 8 + rippleProgress * 26
-                let alpha = (1.0 - rippleProgress) * 0.75
+                let r = 8 + rippleProgress * 30
+                let alpha = (1.0 - rippleProgress) * 0.78
                 let ring = NSBezierPath(ovalIn: NSRect(x: tip.x - r, y: tip.y - r, width: r * 2, height: r * 2))
-                ring.lineWidth = 2.5
-                NSColor(calibratedWhite: 0.92, alpha: alpha).setStroke()
+                ring.lineWidth = 2.4
+                NSColor(calibratedWhite: 0.94, alpha: alpha).setStroke()
                 ring.stroke()
             }
 
+            let s = clickScale
             let arrow = NSBezierPath()
             arrow.move(to: tip)
-            arrow.line(to: NSPoint(x: tip.x + 2, y: tip.y - 22))
-            arrow.line(to: NSPoint(x: tip.x + 8, y: tip.y - 16))
-            arrow.line(to: NSPoint(x: tip.x + 12.5, y: tip.y - 24.5))
-            arrow.line(to: NSPoint(x: tip.x + 16, y: tip.y - 22.8))
-            arrow.line(to: NSPoint(x: tip.x + 11.5, y: tip.y - 14.5))
-            arrow.line(to: NSPoint(x: tip.x + 19, y: tip.y - 14.2))
+            arrow.line(to: NSPoint(x: tip.x + 2 * s, y: tip.y - 22 * s))
+            arrow.line(to: NSPoint(x: tip.x + 8 * s, y: tip.y - 16 * s))
+            arrow.line(to: NSPoint(x: tip.x + 12.5 * s, y: tip.y - 24.5 * s))
+            arrow.line(to: NSPoint(x: tip.x + 16 * s, y: tip.y - 22.8 * s))
+            arrow.line(to: NSPoint(x: tip.x + 11.5 * s, y: tip.y - 14.5 * s))
+            arrow.line(to: NSPoint(x: tip.x + 19 * s, y: tip.y - 14.2 * s))
             arrow.close()
 
             NSGraphicsContext.saveGraphicsState()
             let arrowShadow = NSShadow()
             arrowShadow.shadowColor = NSColor(calibratedWhite: 0.0, alpha: 0.65)
-            arrowShadow.shadowBlurRadius = 6
+            arrowShadow.shadowBlurRadius = 7
             arrowShadow.shadowOffset = NSSize(width: 1, height: -2)
             arrowShadow.set()
-            NSColor(calibratedWhite: 0.10, alpha: 0.96).setFill()
+            NSColor(calibratedWhite: 0.09, alpha: 0.97).setFill()
             arrow.fill()
             NSGraphicsContext.restoreGraphicsState()
 
-            NSColor(calibratedWhite: 0.98, alpha: 0.95).setStroke()
+            NSColor(calibratedWhite: 0.99, alpha: 0.96).setStroke()
             arrow.lineWidth = 1.6
             arrow.stroke()
         }
@@ -427,13 +505,23 @@ func cmdOverlayDaemon(stateFile: String) {
     window.orderFrontRegardless()
 
     var lastClickSeq = 0
+    var lastActivityAt = Date()
+    var lastStateMod = Date.distantPast
     var lastFrame = screenFrame
     var isVisible = false
+    var autoFaded = false
     let stateURL = URL(fileURLWithPath: stateFile)
 
     let pollTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { _ in
-        if let data = try? Data(contentsOf: stateURL),
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: stateFile),
+           let modDate = attrs[.modificationDate] as? Date,
+           modDate > lastStateMod,
+           let data = try? Data(contentsOf: stateURL),
            let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            lastStateMod = modDate
+            lastActivityAt = Date()
+            autoFaded = false
+
             if let stop = obj["stop"] as? Bool, stop {
                 app.terminate(nil)
                 return
@@ -461,6 +549,18 @@ func cmdOverlayDaemon(stateFile: String) {
                 }
             }
 
+            if let hr = obj["highlight_rect"] as? [Double], hr.count == 4, hr[2] > 0, hr[3] > 0 {
+                let flippedHY = screenFrame.height - hr[1] - hr[3]
+                let localRect = NSRect(
+                    x: hr[0] - window.frame.origin.x,
+                    y: flippedHY - window.frame.origin.y,
+                    width: hr[2],
+                    height: hr[3]
+                )
+                view.highlightRect = localRect
+                view.highlightAlpha = 1.0
+            }
+
             if let cx = obj["cursor_x"] as? Double, let cy = obj["cursor_y"] as? Double {
                 let flippedCY = screenFrame.height - cy
                 let localX = cx - window.frame.origin.x
@@ -476,27 +576,51 @@ func cmdOverlayDaemon(stateFile: String) {
             if let seq = obj["click_seq"] as? Int, seq > lastClickSeq {
                 lastClickSeq = seq
                 view.rippleProgress = 0.0
+                view.clickScale = 0.84
             }
 
-            if visible != isVisible {
+            if visible != isVisible || autoFaded {
                 isVisible = visible
                 NSAnimationContext.runAnimationGroup { ctx in
-                    ctx.duration = 0.2
+                    ctx.duration = 0.18
                     window.animator().alphaValue = visible ? 1.0 : 0.0
+                }
+            } else if visible && window.alphaValue < 0.99 {
+                NSAnimationContext.runAnimationGroup { ctx in
+                    ctx.duration = 0.18
+                    window.animator().alphaValue = 1.0
                 }
             }
         }
 
-        // Smooth cubic ease-out cursor glide + ripple animation
-        if view.showCursor {
-            let dx = view.targetCursorPos.x - view.cursorPos.x
-            let dy = view.targetCursorPos.y - view.cursorPos.y
-            view.cursorPos = CGPoint(x: view.cursorPos.x + dx * 0.24, y: view.cursorPos.y + dy * 0.24)
+        // Auto-fade softly when idle for >3.0s so overlay never lingers distractingly
+        if isVisible && !autoFaded && Date().timeIntervalSince(lastActivityAt) > 3.0 {
+            autoFaded = true
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.45
+                window.animator().alphaValue = 0.0
+            }
         }
-        if view.rippleProgress < 1.0 {
-            view.rippleProgress = min(1.0, view.rippleProgress + 0.045)
+
+        // Smooth breathing glow, ease-out cursor glide, click press bounce, ripple & highlight fade
+        if isVisible && !autoFaded {
+            view.breathPhase += 0.06
+            if view.showCursor {
+                let dx = view.targetCursorPos.x - view.cursorPos.x
+                let dy = view.targetCursorPos.y - view.cursorPos.y
+                view.cursorPos = CGPoint(x: view.cursorPos.x + dx * 0.22, y: view.cursorPos.y + dy * 0.22)
+            }
+            if view.rippleProgress < 1.0 {
+                view.rippleProgress = min(1.0, view.rippleProgress + 0.042)
+            }
+            if view.clickScale < 1.0 {
+                view.clickScale = min(1.0, view.clickScale + 0.03)
+            }
+            if view.highlightAlpha > 0.0 {
+                view.highlightAlpha = max(0.0, view.highlightAlpha - 0.025)
+            }
+            view.needsDisplay = true
         }
-        view.needsDisplay = true
     }
     RunLoop.main.add(pollTimer, forMode: .common)
     app.run()
@@ -585,6 +709,89 @@ case "overlay-daemon":
         failJSON("usage: overlay-daemon <state_file>")
     }
     cmdOverlayDaemon(stateFile: args[1])
+case "click":
+    guard args.count >= 3, let x = Double(args[1]), let y = Double(args[2]) else {
+        failJSON("usage: click <x> <y> [double]")
+    }
+    let isDouble = args.count >= 4 && (args[3] == "1" || args[3].lowercased() == "true")
+    printJSON(["ok": cgClick(x: x, y: y, doubleClick: isDouble)])
+case "scroll":
+    guard args.count >= 4, let x = Double(args[1]), let y = Double(args[2]), let notches = Int32(args[3]) else {
+        failJSON("usage: scroll <x> <y> <notches>")
+    }
+    printJSON(["ok": cgScroll(x: x, y: y, notches: notches)])
+case "type":
+    guard args.count >= 2 else {
+        failJSON("usage: type <text>")
+    }
+    printJSON(["ok": cgTypeText(args[1])])
+case "daemon":
+    while let line = readLine() {
+        guard let data = line.data(using: .utf8),
+              let req = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let cmdName = req["cmd"] as? String else {
+            printJSON(["error": "invalid_request"])
+            fflush(stdout)
+            continue
+        }
+        switch cmdName {
+        case "permissions":
+            cmdPermissions()
+        case "list-windows":
+            cmdListWindows()
+        case "focus-window":
+            if let pid = req["pid"] as? Int {
+                cmdFocusWindow(pid: Int32(pid))
+            } else {
+                printJSON(["ok": false])
+            }
+        case "ax-tree":
+            if let pid = req["pid"] as? Int {
+                let d = (req["max_depth"] as? Int) ?? 5
+                let n = (req["max_nodes"] as? Int) ?? 120
+                cmdAxTree(pid: Int32(pid), maxDepth: d, maxNodes: n)
+            } else {
+                printJSON([])
+            }
+        case "ax-press":
+            if let pid = req["pid"] as? Int,
+               let x = req["x"] as? Double,
+               let y = req["y"] as? Double {
+                cmdAxPress(pid: Int32(pid), x: x, y: y)
+            } else {
+                printJSON(["ok": false])
+            }
+        case "ax-set-value":
+            if let pid = req["pid"] as? Int,
+               let x = req["x"] as? Double,
+               let y = req["y"] as? Double,
+               let text = req["text"] as? String {
+                cmdAxSetValue(pid: Int32(pid), x: x, y: y, text: text)
+            } else {
+                printJSON(["ok": false])
+            }
+        case "click":
+            let x = (req["x"] as? Double) ?? 0
+            let y = (req["y"] as? Double) ?? 0
+            let dbl = (req["double"] as? Bool) ?? false
+            printJSON(["ok": cgClick(x: x, y: y, doubleClick: dbl)])
+        case "scroll":
+            let x = (req["x"] as? Double) ?? 0
+            let y = (req["y"] as? Double) ?? 0
+            let n = Int32((req["notches"] as? Int) ?? 0)
+            printJSON(["ok": cgScroll(x: x, y: y, notches: n)])
+        case "type":
+            let text = (req["text"] as? String) ?? ""
+            printJSON(["ok": cgTypeText(text)])
+        case "quit":
+            printJSON(["ok": true])
+            fflush(stdout)
+            exit(0)
+        default:
+            printJSON(["error": "unknown_command: \(cmdName)"])
+        }
+        fflush(stdout)
+    }
 case "watch-esc":
     guard args.count >= 2 else {
         failJSON("usage: watch-esc <cancel_file>")

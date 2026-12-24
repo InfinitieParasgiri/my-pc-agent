@@ -4,6 +4,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 from pathlib import Path
 from typing import List, Optional, Tuple
 
@@ -37,13 +38,47 @@ def _find_helper_src() -> Optional[Path]:
     return None
 
 
+def _hide_dock_icon() -> None:
+    """Prevent macOS from showing the Python rocket icon in the Dock."""
+    try:
+        import ctypes
+        import ctypes.util
+
+        objc_path = ctypes.util.find_library("objc")
+        appkit_path = ctypes.util.find_library("AppKit")
+        if not objc_path or not appkit_path:
+            return
+        ctypes.cdll.LoadLibrary(appkit_path)
+        objc = ctypes.cdll.LoadLibrary(objc_path)
+        objc.objc_getClass.restype = ctypes.c_void_p
+        objc.objc_getClass.argtypes = [ctypes.c_char_p]
+        objc.sel_registerName.restype = ctypes.c_void_p
+        objc.sel_registerName.argtypes = [ctypes.c_char_p]
+        objc.objc_msgSend.restype = ctypes.c_void_p
+        objc.objc_msgSend.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+
+        ns_app_cls = objc.objc_getClass(b"NSApplication")
+        shared_app = objc.objc_msgSend(ns_app_cls, objc.sel_registerName(b"sharedApplication"))
+        if shared_app:
+            msg_send_long = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_long)(
+                ctypes.cast(objc.objc_msgSend, ctypes.c_void_p).value
+            )
+            # NSApplicationActivationPolicyProhibited = 2 (no Dock icon, no menu bar)
+            msg_send_long(shared_app, objc.sel_registerName(b"setActivationPolicy:"), 2)
+    except Exception:
+        pass
+
+
 class MacOSBackend(DesktopBackend):
     name = "macos"
 
     def __init__(self):
         super().__init__()
+        _hide_dock_icon()
         self._esc_proc: Optional[subprocess.Popen] = None
         self._overlay_proc: Optional[subprocess.Popen] = None
+        self._daemon_proc: Optional[subprocess.Popen] = None
+        self._daemon_lock = threading.Lock()
         self._overlay_state_file = Path(tempfile.gettempdir()) / "my_pc_agent_overlay.json"
         self._overlay_state: dict = {
             "visible": False,
@@ -51,6 +86,12 @@ class MacOSBackend(DesktopBackend):
             "click_seq": 0,
         }
         self._last_pid: Optional[int] = None
+
+    @property
+    def pag(self):
+        module = super().pag
+        _hide_dock_icon()
+        return module
 
     def ensure_helper(self, auto_build: bool = True) -> Optional[Path]:
         existing = _find_helper_bin()
@@ -84,7 +125,76 @@ class MacOSBackend(DesktopBackend):
         except (OSError, subprocess.SubprocessError):
             return None
 
+    def _ensure_daemon(self) -> Optional[subprocess.Popen]:
+        if self._daemon_proc and self._daemon_proc.poll() is None:
+            return self._daemon_proc
+        helper = self.ensure_helper(auto_build=False)
+        if not helper:
+            return None
+        try:
+            self._daemon_proc = subprocess.Popen(
+                [str(helper), "daemon"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                bufsize=1,
+            )
+            return self._daemon_proc
+        except OSError:
+            return None
+
+    def _rpc(self, payload: dict):
+        with self._daemon_lock:
+            proc = self._ensure_daemon()
+            if proc and proc.stdin and proc.stdout:
+                try:
+                    proc.stdin.write(json.dumps(payload) + "\n")
+                    proc.stdin.flush()
+                    line = proc.stdout.readline()
+                    if line:
+                        return json.loads(line.strip())
+                except (OSError, json.JSONDecodeError):
+                    try:
+                        proc.terminate()
+                    except OSError:
+                        pass
+                    self._daemon_proc = None
+        return None
+
     def _run_helper(self, args: List[str], timeout: int = 10):
+        # Fast-path common commands through the persistent JSON-RPC daemon.
+        if args:
+            cmd = args[0]
+            if cmd in {"permissions", "list-windows"}:
+                res = self._rpc({"cmd": cmd})
+                if res is not None:
+                    return res
+            elif cmd == "focus-window" and len(args) >= 2 and args[1].isdigit():
+                res = self._rpc({"cmd": cmd, "pid": int(args[1])})
+                if res is not None:
+                    return res
+            elif cmd == "ax-tree" and len(args) >= 2 and args[1].isdigit():
+                req = {
+                    "cmd": cmd,
+                    "pid": int(args[1]),
+                    "max_depth": int(args[2]) if len(args) >= 3 else 5,
+                    "max_nodes": int(args[3]) if len(args) >= 4 else 120,
+                }
+                res = self._rpc(req)
+                if res is not None:
+                    return res
+            elif cmd == "ax-press" and len(args) >= 4:
+                res = self._rpc({"cmd": cmd, "pid": int(args[1]), "x": float(args[2]), "y": float(args[3])})
+                if res is not None:
+                    return res
+            elif cmd == "ax-set-value" and len(args) >= 5:
+                res = self._rpc(
+                    {"cmd": cmd, "pid": int(args[1]), "x": float(args[2]), "y": float(args[3]), "text": args[4]}
+                )
+                if res is not None:
+                    return res
+
         helper = self.ensure_helper(auto_build=False)
         if not helper:
             return None
@@ -236,7 +346,14 @@ class MacOSBackend(DesktopBackend):
         self._write_overlay_state()
         return True
 
-    def show_agent_cursor(self, x: int, y: int, label: str = "", is_click: bool = False) -> None:
+    def show_agent_cursor(
+        self,
+        x: int,
+        y: int,
+        label: str = "",
+        is_click: bool = False,
+        highlight_bounds: Optional[Tuple[int, int, int, int]] = None,
+    ) -> None:
         if not self._ensure_overlay_daemon():
             return
         self._overlay_state["visible"] = True
@@ -244,27 +361,58 @@ class MacOSBackend(DesktopBackend):
         self._overlay_state["cursor_y"] = float(y)
         if label:
             self._overlay_state["label"] = label
+        if highlight_bounds and highlight_bounds[2] > 0 and highlight_bounds[3] > 0:
+            self._overlay_state["highlight_rect"] = [float(v) for v in highlight_bounds]
+        else:
+            self._overlay_state.pop("highlight_rect", None)
         if is_click:
             self._overlay_state["click_seq"] = int(self._overlay_state.get("click_seq", 0)) + 1
+        self._write_overlay_state()
+
+    def update_overlay_label(self, label: str) -> None:
+        if not self._ensure_overlay_daemon():
+            return
+        self._overlay_state["visible"] = True
+        self._overlay_state["label"] = label
         self._write_overlay_state()
 
     def click(self, x: int, y: int, double: bool = False) -> None:
         rx, ry = self.real_point(x, y)
         self.show_agent_cursor(rx, ry, label="Clicking...", is_click=True)
+        res = self._rpc({"cmd": "click", "x": float(rx), "y": float(ry), "double": bool(double)})
+        if isinstance(res, dict) and res.get("ok"):
+            return
         super().click(x, y, double=double)
 
     def click_screen_point(self, x: int, y: int, double: bool = False) -> None:
         self.show_agent_cursor(x, y, label="Clicking element...", is_click=True)
+        res = self._rpc({"cmd": "click", "x": float(x), "y": float(y), "double": bool(double)})
+        if isinstance(res, dict) and res.get("ok"):
+            return
         super().click_screen_point(x, y, double=double)
+
+    def type_text(self, text: str) -> None:
+        res = self._rpc({"cmd": "type", "text": text})
+        if isinstance(res, dict) and res.get("ok"):
+            return
+        super().type_text(text)
 
     def type_at(self, x: int, y: int, text: str) -> None:
         rx, ry = self.real_point(x, y)
         self.show_agent_cursor(rx, ry, label="Typing...", is_click=True)
+        click_res = self._rpc({"cmd": "click", "x": float(rx), "y": float(ry), "double": False})
+        if isinstance(click_res, dict) and click_res.get("ok"):
+            type_res = self._rpc({"cmd": "type", "text": text})
+            if isinstance(type_res, dict) and type_res.get("ok"):
+                return
         super().type_at(x, y, text)
 
     def scroll(self, x: int, y: int, notches: int) -> None:
         rx, ry = self.real_point(x, y)
         self.show_agent_cursor(rx, ry, label="Scrolling...", is_click=False)
+        res = self._rpc({"cmd": "scroll", "x": float(rx), "y": float(ry), "notches": int(notches)})
+        if isinstance(res, dict) and res.get("ok"):
+            return
         super().scroll(x, y, notches)
 
     def start_esc_watcher(self, cancel_file: str) -> bool:
@@ -288,6 +436,12 @@ class MacOSBackend(DesktopBackend):
         if self._esc_proc and self._esc_proc.poll() is None:
             self._esc_proc.terminate()
             self._esc_proc = None
+        if self._daemon_proc and self._daemon_proc.poll() is None:
+            try:
+                self._daemon_proc.terminate()
+            except OSError:
+                pass
+            self._daemon_proc = None
 
     def capabilities(self) -> dict:
         helper_bin = _find_helper_bin()

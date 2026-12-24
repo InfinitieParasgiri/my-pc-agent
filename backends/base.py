@@ -191,7 +191,17 @@ class DesktopBackend:
     def set_overlay(self, window_id: Optional[str] = None, label: str = "", visible: bool = True) -> bool:
         return False
 
-    def show_agent_cursor(self, x: int, y: int, label: str = "", is_click: bool = False) -> None:
+    def show_agent_cursor(
+        self,
+        x: int,
+        y: int,
+        label: str = "",
+        is_click: bool = False,
+        highlight_bounds: Optional[Tuple[int, int, int, int]] = None,
+    ) -> None:
+        return None
+
+    def update_overlay_label(self, label: str) -> None:
         return None
 
     def start_esc_watcher(self, cancel_file: str) -> bool:

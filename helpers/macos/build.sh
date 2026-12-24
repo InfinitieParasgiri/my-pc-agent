@@ -10,4 +10,6 @@ swiftc -O "$DIR/MacHelper.swift" \
   -framework CoreGraphics \
   -o "$OUT"
 
-echo "Built $OUT"
+codesign --force --sign - "$OUT"
+
+echo "Built and signed $OUT"
