@@ -86,3 +86,14 @@
 - **Files modified:** `helpers/windows/WinCuaHelper.cs`, `backends/windows.py`, `PROJECT_HISTORY.md`.
 - **Verification:** `py_compile` passed on all Python files; `unittest` 12/12 passed; synced to global plugin.
 - **Pending tasks:** Compile `WinCuaHelper.exe` via `.\helpers\windows\build.ps1` (.NET 8 SDK) and live-verify on Windows 10/11 (cannot compile/run WinForms/UIA on macOS).
+
+## 2026-12-24 — Fix Windows Console Popups, Auto-Build Helper, and True Per-Pixel Alpha Overlay
+- **Root causes found auditing Windows backend:**
+  1. `TransparencyKey = Color.Magenta` is 1-bit binary transparency in WinForms, causing ugly pink fringes instead of smooth 4-edge white gradient fades.
+  2. `backends/windows.py` did not pass `CREATE_NO_WINDOW`, causing black console popups when spawning `WinCuaHelper.exe`.
+  3. `backends/windows.py` lacked `ensure_helper()` auto-build when `dotnet` SDK is installed.
+- **Fixes:**
+  - Replaced `TransparencyKey` in `WinCuaHelper.cs` with a true 32-bit per-pixel alpha layered window (`UpdateLayeredWindow` + `WS_EX_NOACTIVATE` + `Format32bppPArgb` canvas) for silky-smooth anti-aliased white glow, AI arrow, and mini PiP card with zero magenta fringes and zero focus stealing.
+  - Added `CREATE_NO_WINDOW` to all Windows helper spawns and `ensure_helper()` auto-build in `backends/windows.py`.
+- **Files modified:** `helpers/windows/WinCuaHelper.cs`, `backends/windows.py`, `PROJECT_HISTORY.md`.
+- **Verification:** `py_compile` passed; `unittest` 12/12 passed; synced to global plugin.

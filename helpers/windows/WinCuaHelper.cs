@@ -435,14 +435,55 @@ internal static class Program
     }
 
     // --- Click-Through 4-Edge White Glow Overlay + AI Arrow + Mini PiP Preview ---
+    // --- Per-pixel alpha layered window APIs (eliminates Magenta fringe) ---
+    [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)]
+    private static extern bool UpdateLayeredWindow(
+        IntPtr hwnd, IntPtr hdcDst, ref POINT pptDst, ref SIZE psize,
+        IntPtr hdcSrc, ref POINT pptSrc, int crKey, ref BLENDFUNCTION pblend, int dwFlags);
+
+    [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)]
+    private static extern IntPtr GetDC(IntPtr hWnd);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+
+    [DllImport("gdi32.dll", ExactSpelling = true, SetLastError = true)]
+    private static extern IntPtr CreateCompatibleDC(IntPtr hDC);
+
+    [DllImport("gdi32.dll", ExactSpelling = true, SetLastError = true)]
+    private static extern bool DeleteDC(IntPtr hdc);
+
+    [DllImport("gdi32.dll", ExactSpelling = true)]
+    private static extern IntPtr SelectObject(IntPtr hDC, IntPtr hObject);
+
+    [DllImport("gdi32.dll", ExactSpelling = true, SetLastError = true)]
+    private static extern bool DeleteObject(IntPtr hObject);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT { public int x, y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SIZE { public int cx, cy; }
+
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
+    private struct BLENDFUNCTION
+    {
+        public byte BlendOp;
+        public byte BlendFlags;
+        public byte SourceConstantAlpha;
+        public byte AlphaFormat;
+    }
+
     private sealed class ClickThroughForm : Form
     {
+        protected override bool ShowWithoutActivation => true;
+
         protected override CreateParams CreateParams
         {
             get
             {
                 var cp = base.CreateParams;
-                cp.ExStyle |= 0x80000 | 0x20 | 0x80; // WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW
+                cp.ExStyle |= 0x80000 | 0x20 | 0x80 | 0x08000000; // LAYERED | TRANSPARENT | TOOLWINDOW | NOACTIVATE
                 return cp;
             }
         }
@@ -453,9 +494,41 @@ internal static class Program
             ShowInTaskbar = false;
             TopMost = true;
             StartPosition = FormStartPosition.Manual;
-            DoubleBuffered = true;
-            BackColor = Color.Magenta;
-            TransparencyKey = Color.Magenta;
+        }
+
+        public void RenderBitmap(Bitmap bmp, byte masterAlpha = 255)
+        {
+            if (!IsHandleCreated) return;
+            IntPtr screenDc = GetDC(IntPtr.Zero);
+            IntPtr memDc = CreateCompatibleDC(screenDc);
+            IntPtr hBitmap = IntPtr.Zero;
+            IntPtr oldBitmap = IntPtr.Zero;
+            try
+            {
+                hBitmap = bmp.GetHbitmap(Color.FromArgb(0));
+                oldBitmap = SelectObject(memDc, hBitmap);
+                var size = new SIZE { cx = bmp.Width, cy = bmp.Height };
+                var pointSource = new POINT { x = 0, y = 0 };
+                var topPos = new POINT { x = Left, y = Top };
+                var blend = new BLENDFUNCTION
+                {
+                    BlendOp = 0x00, // AC_SRC_OVER
+                    BlendFlags = 0,
+                    SourceConstantAlpha = masterAlpha,
+                    AlphaFormat = 0x01 // AC_SRC_ALPHA
+                };
+                UpdateLayeredWindow(Handle, screenDc, ref topPos, ref size, memDc, ref pointSource, 0, ref blend, 2);
+            }
+            finally
+            {
+                ReleaseDC(IntPtr.Zero, screenDc);
+                if (hBitmap != IntPtr.Zero)
+                {
+                    SelectObject(memDc, oldBitmap);
+                    DeleteObject(hBitmap);
+                }
+                DeleteDC(memDc);
+            }
         }
     }
 
@@ -503,10 +576,20 @@ internal static class Program
         int seconds = args.Length >= 7 && int.TryParse(args[6], out var s) ? Math.Clamp(s, 1, 60) : 3;
 
         using var form = new ClickThroughForm { Bounds = new Rectangle(x, y, w, h) };
-        form.Paint += (_, e) => DrawGlowBorder(e.Graphics, w, h, label, 0);
+        using var bmp = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
+        using (var g = Graphics.FromImage(bmp))
+        {
+            g.Clear(Color.Transparent);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            DrawGlowBorder(g, w, h, label, 0);
+        }
         var timer = new System.Windows.Forms.Timer { Interval = seconds * 1000 };
         timer.Tick += (_, _) => form.Close();
-        form.Shown += (_, _) => timer.Start();
+        form.Shown += (_, _) =>
+        {
+            form.RenderBitmap(bmp);
+            timer.Start();
+        };
         Application.Run(form);
         return 0;
     }
@@ -531,84 +614,107 @@ internal static class Program
         Bitmap? pipBitmap = null;
         object pipLock = new();
 
-        using var overlay = new ClickThroughForm { Bounds = screen, Opacity = 0.0 };
+        using var overlay = new ClickThroughForm { Bounds = screen };
         using var pip = new ClickThroughForm
         {
-            Bounds = new Rectangle(screen.Width - 314, screen.Height - 214, 290, 190),
-            Opacity = 0.0
+            Bounds = new Rectangle(screen.Width - 314, screen.Height - 214, 290, 190)
         };
+        using var overlayCanvas = new Bitmap(Math.Max(1, screen.Width), Math.Max(1, screen.Height), PixelFormat.Format32bppPArgb);
+        using var pipCanvas = new Bitmap(290, 190, PixelFormat.Format32bppPArgb);
 
-        overlay.Paint += (_, e) =>
+        void RenderOverlayFrame()
         {
-            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            DrawGlowBorder(e.Graphics, overlay.Width, overlay.Height, label, breathPhase);
-
-            if (highlightRect.HasValue && highlightAlpha > 0.02)
+            if (!visible)
             {
-                var r = highlightRect.Value;
-                using var hb = new SolidBrush(Color.FromArgb((int)(42 * highlightAlpha), 255, 255, 255));
-                using var hp = new Pen(Color.FromArgb((int)(230 * highlightAlpha), 255, 255, 255), 2f);
-                e.Graphics.FillRectangle(hb, r);
-                e.Graphics.DrawRectangle(hp, r);
+                using (var g = Graphics.FromImage(overlayCanvas)) g.Clear(Color.Transparent);
+                overlay.RenderBitmap(overlayCanvas, 0);
+                return;
             }
-
-            if (showCursor)
+            using (var g = Graphics.FromImage(overlayCanvas))
             {
-                float tx = (float)curX;
-                float ty = (float)curY;
-                if (ripple < 1.0)
+                g.Clear(Color.Transparent);
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                DrawGlowBorder(g, overlayCanvas.Width, overlayCanvas.Height, label, breathPhase);
+
+                if (highlightRect.HasValue && highlightAlpha > 0.02)
                 {
-                    float rad = (float)(8 + ripple * 30);
-                    int ra = (int)((1.0 - ripple) * 215);
-                    using var rp = new Pen(Color.FromArgb(ra, 255, 255, 255), 2.5f);
-                    e.Graphics.DrawEllipse(rp, tx - rad, ty - rad, rad * 2, rad * 2);
+                    var r = highlightRect.Value;
+                    using var hb = new SolidBrush(Color.FromArgb((int)(42 * highlightAlpha), 255, 255, 255));
+                    using var hp = new Pen(Color.FromArgb((int)(230 * highlightAlpha), 255, 255, 255), 2f);
+                    g.FillRectangle(hb, r);
+                    g.DrawRectangle(hp, r);
                 }
 
-                float s = (float)clickScale;
-                var pts = new[]
+                if (showCursor)
                 {
-                    new PointF(tx, ty),
-                    new PointF(tx + 2 * s, ty + 22 * s),
-                    new PointF(tx + 8 * s, ty + 16 * s),
-                    new PointF(tx + 12.5f * s, ty + 24.5f * s),
-                    new PointF(tx + 16 * s, ty + 22.8f * s),
-                    new PointF(tx + 11.5f * s, ty + 14.5f * s),
-                    new PointF(tx + 19 * s, ty + 14.2f * s)
-                };
-                using var fill = new SolidBrush(Color.FromArgb(245, 22, 22, 26));
-                using var stroke = new Pen(Color.White, 1.8f);
-                e.Graphics.FillPolygon(fill, pts);
-                e.Graphics.DrawPolygon(stroke, pts);
-            }
-        };
+                    float tx = (float)curX;
+                    float ty = (float)curY;
+                    if (ripple < 1.0)
+                    {
+                        float rad = (float)(8 + ripple * 30);
+                        int ra = (int)((1.0 - ripple) * 215);
+                        using var rp = new Pen(Color.FromArgb(ra, 255, 255, 255), 2.5f);
+                        g.DrawEllipse(rp, tx - rad, ty - rad, rad * 2, rad * 2);
+                    }
 
-        pip.Paint += (_, e) =>
+                    float s = (float)clickScale;
+                    var pts = new[]
+                    {
+                        new PointF(tx, ty),
+                        new PointF(tx + 2 * s, ty + 22 * s),
+                        new PointF(tx + 8 * s, ty + 16 * s),
+                        new PointF(tx + 12.5f * s, ty + 24.5f * s),
+                        new PointF(tx + 16 * s, ty + 22.8f * s),
+                        new PointF(tx + 11.5f * s, ty + 14.5f * s),
+                        new PointF(tx + 19 * s, ty + 14.2f * s)
+                    };
+                    using var fill = new SolidBrush(Color.FromArgb(245, 22, 22, 26));
+                    using var stroke = new Pen(Color.White, 1.8f);
+                    g.FillPolygon(fill, pts);
+                    g.DrawPolygon(stroke, pts);
+                }
+            }
+            overlay.RenderBitmap(overlayCanvas, 255);
+        }
+
+        void RenderPipFrame()
         {
-            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            using var bg = new SolidBrush(Color.FromArgb(238, 248, 248, 252));
-            using var border = new Pen(Color.White, 1.5f);
-            e.Graphics.FillRectangle(bg, 1, 1, pip.Width - 2, pip.Height - 2);
-            e.Graphics.DrawRectangle(border, 1, 1, pip.Width - 2, pip.Height - 2);
-
-            int dotAlpha = (int)((0.55 + 0.45 * Math.Sin(breathPhase * 1.5)) * 255);
-            using var dot = new SolidBrush(Color.FromArgb(dotAlpha, 40, 185, 108));
-            e.Graphics.FillEllipse(dot, 12, 11, 9, 9);
-
-            using var titleFont = new Font("Segoe UI", 8.5f, FontStyle.Bold);
-            using var subFont = new Font("Segoe UI", 7.8f, FontStyle.Regular);
-            TextRenderer.DrawText(e.Graphics, appName.Length > 24 ? appName[..24] : appName, titleFont, new Point(26, 8), Color.FromArgb(24, 24, 30));
-            var st = label.Length > 18 ? label[..18] : label;
-            var sz = TextRenderer.MeasureText(st, subFont);
-            TextRenderer.DrawText(e.Graphics, st, subFont, new Point(pip.Width - sz.Width - 10, 9), Color.FromArgb(88, 88, 98));
-
-            var thumbRect = new Rectangle(8, 32, pip.Width - 16, pip.Height - 40);
-            using var dark = new SolidBrush(Color.FromArgb(230, 26, 26, 30));
-            e.Graphics.FillRectangle(dark, thumbRect);
-            lock (pipLock)
+            if (!visible || targetHwnd <= 0)
             {
-                if (pipBitmap != null) e.Graphics.DrawImage(pipBitmap, thumbRect);
+                using (var g = Graphics.FromImage(pipCanvas)) g.Clear(Color.Transparent);
+                pip.RenderBitmap(pipCanvas, 0);
+                return;
             }
-        };
+            using (var g = Graphics.FromImage(pipCanvas))
+            {
+                g.Clear(Color.Transparent);
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                using var bg = new SolidBrush(Color.FromArgb(238, 248, 248, 252));
+                using var border = new Pen(Color.White, 1.5f);
+                g.FillRectangle(bg, 1, 1, pipCanvas.Width - 2, pipCanvas.Height - 2);
+                g.DrawRectangle(border, 1, 1, pipCanvas.Width - 2, pipCanvas.Height - 2);
+
+                int dotAlpha = (int)((0.55 + 0.45 * Math.Sin(breathPhase * 1.5)) * 255);
+                using var dot = new SolidBrush(Color.FromArgb(dotAlpha, 40, 185, 108));
+                g.FillEllipse(dot, 12, 11, 9, 9);
+
+                using var titleFont = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+                using var subFont = new Font("Segoe UI", 7.8f, FontStyle.Regular);
+                TextRenderer.DrawText(g, appName.Length > 24 ? appName[..24] : appName, titleFont, new Point(26, 8), Color.FromArgb(24, 24, 30));
+                var st = label.Length > 18 ? label[..18] : label;
+                var sz = TextRenderer.MeasureText(st, subFont);
+                TextRenderer.DrawText(g, st, subFont, new Point(pipCanvas.Width - sz.Width - 10, 9), Color.FromArgb(88, 88, 98));
+
+                var thumbRect = new Rectangle(8, 32, pipCanvas.Width - 16, pipCanvas.Height - 40);
+                using var dark = new SolidBrush(Color.FromArgb(230, 26, 26, 30));
+                g.FillRectangle(dark, thumbRect);
+                lock (pipLock)
+                {
+                    if (pipBitmap != null) g.DrawImage(pipBitmap, thumbRect);
+                }
+            }
+            pip.RenderBitmap(pipCanvas, 255);
+        }
 
         var timer = new System.Windows.Forms.Timer { Interval = 16 }; // ~60 FPS
         timer.Tick += (_, _) =>
@@ -675,9 +781,6 @@ internal static class Program
             }
 
             // No auto-hide: stays visible continuously until visible=false or Esc.
-            overlay.Opacity = visible ? 1.0 : 0.0;
-            pip.Opacity = (visible && targetHwnd > 0) ? 1.0 : 0.0;
-
             if (visible)
             {
                 breathPhase += 0.055;
@@ -689,7 +792,7 @@ internal static class Program
                 if (ripple < 1.0) ripple = Math.Min(1.0, ripple + 0.042);
                 if (clickScale < 1.0) clickScale = Math.Min(1.0, clickScale + 0.03);
                 if (highlightAlpha > 0.0) highlightAlpha = Math.Max(0.0, highlightAlpha - 0.025);
-                overlay.Invalidate();
+                RenderOverlayFrame();
 
                 if (targetHwnd > 0 && (DateTime.UtcNow - lastPreviewAt).TotalMilliseconds > 550)
                 {
@@ -707,8 +810,13 @@ internal static class Program
                             }
                         }
                     });
-                    pip.Invalidate();
                 }
+                RenderPipFrame();
+            }
+            else
+            {
+                RenderOverlayFrame();
+                RenderPipFrame();
             }
         };
 

@@ -17,15 +17,26 @@ from .base import DesktopBackend, WindowInfo
 
 HELPER_DIR = Path(__file__).resolve().parent.parent / "helpers" / "windows"
 HELPER_BIN = HELPER_DIR / "WinCuaHelper.exe"
-_SEARCH_BINS = [
-    HELPER_BIN,
-    Path.home() / ".gemini" / "config" / "plugins" / "my-pc-agent" / "helpers" / "windows" / "WinCuaHelper.exe",
-    Path.home() / ".local" / "share" / "my-pc-agent" / "helpers" / "windows" / "WinCuaHelper.exe",
+_SEARCH_DIRS = [
+    HELPER_DIR,
+    Path.home() / ".gemini" / "config" / "plugins" / "my-pc-agent" / "helpers" / "windows",
+    Path.home() / ".local" / "share" / "my-pc-agent" / "helpers" / "windows",
 ]
+
+_CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0
 
 
 def _find_helper_bin() -> Optional[Path]:
-    for candidate in _SEARCH_BINS:
+    for directory in _SEARCH_DIRS:
+        candidate = directory / "WinCuaHelper.exe"
+        if candidate.exists():
+            return candidate
+    return None
+
+
+def _find_helper_csproj() -> Optional[Path]:
+    for directory in _SEARCH_DIRS:
+        candidate = directory / "WinCuaHelper.csproj"
         if candidate.exists():
             return candidate
     return None
@@ -51,8 +62,41 @@ class WindowsBackend(DesktopBackend):
         }
         self._last_hwnd: Optional[int] = None
 
+    def ensure_helper(self, auto_build: bool = True) -> Optional[Path]:
+        existing = _find_helper_bin()
+        if existing:
+            return existing
+        csproj = _find_helper_csproj()
+        if not auto_build or not csproj or not shutil.which("dotnet"):
+            return None
+        try:
+            subprocess.run(
+                [
+                    "dotnet",
+                    "publish",
+                    str(csproj),
+                    "-c",
+                    "Release",
+                    "-r",
+                    "win-x64",
+                    "--self-contained",
+                    "false",
+                    "-p:PublishSingleFile=true",
+                    "-o",
+                    str(csproj.parent),
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=120,
+                creationflags=_CREATE_NO_WINDOW,
+            )
+            return _find_helper_bin()
+        except (OSError, subprocess.SubprocessError):
+            return None
+
     def _ensure_daemon(self) -> Optional[subprocess.Popen]:
-        helper = _find_helper_bin()
+        helper = self.ensure_helper(auto_build=False)
         if not helper:
             return None
         if self._daemon_proc and self._daemon_proc.poll() is None:
@@ -65,6 +109,7 @@ class WindowsBackend(DesktopBackend):
                 stderr=subprocess.DEVNULL,
                 text=True,
                 bufsize=1,
+                creationflags=_CREATE_NO_WINDOW,
             )
             return self._daemon_proc
         except OSError:
@@ -127,6 +172,7 @@ class WindowsBackend(DesktopBackend):
                 capture_output=True,
                 text=True,
                 timeout=timeout,
+                creationflags=_CREATE_NO_WINDOW,
             )
         except (OSError, subprocess.SubprocessError):
             return None
@@ -276,7 +322,7 @@ class WindowsBackend(DesktopBackend):
     def _ensure_overlay_daemon(self) -> bool:
         if self._overlay_proc and self._overlay_proc.poll() is None:
             return True
-        helper = _find_helper_bin()
+        helper = self.ensure_helper(auto_build=False)
         if not helper:
             return False
         self._write_overlay_state()
@@ -286,6 +332,7 @@ class WindowsBackend(DesktopBackend):
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
+                creationflags=_CREATE_NO_WINDOW,
             )
             return True
         except OSError:
