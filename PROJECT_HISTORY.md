@@ -36,3 +36,9 @@
 - **Fix:** Updated `backends/macos.py` and `backends/windows.py` to also search `~/.gemini/config/plugins/my-pc-agent/helpers/...` and `~/.local/share/my-pc-agent/helpers/...`.
 - **Files modified:** `backends/macos.py`, `backends/windows.py`, `PROJECT_HISTORY.md`.
 - **Pending tasks:** Commit & push to GitHub and restart Antigravity so `uvx` picks up the updated commit (and ensure `~/.gemini/config/plugins/my-pc-agent/mcp_config.json` uses the latest version).
+
+## 2026-12-24 — Dark Blur Border Overlay & Smooth Animated AI Arrow
+- **Feature:** Upgraded the click-through overlay on macOS (`MacHelper.swift`) to a dark grey blurred vignette border (`NSVisualEffectView` + layered soft dark rim), centered frosted status pill (`✦ <action> · Esc to stop`), and a persistent 60 FPS `overlay-daemon` with a smooth easing custom AI arrow + expanding click ripple ring. Updated `WinCuaHelper.cs` overlay styling to match.
+- **Files modified:** `helpers/macos/MacHelper.swift`, `backends/base.py`, `backends/macos.py`, `helpers/windows/WinCuaHelper.cs`, `PROJECT_HISTORY.md`.
+- **Verification:** Recompiled `my_pc_agent_macos` with 0 warnings; `python3 -m py_compile` passed; `unittest` 12/12 passed; synced to `~/.gemini/config/plugins/my-pc-agent/`.
+- **Pending tasks:** Commit & push updates to GitHub and restart Antigravity so `uvx` loads the updated backends.

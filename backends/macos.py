@@ -44,6 +44,12 @@ class MacOSBackend(DesktopBackend):
         super().__init__()
         self._esc_proc: Optional[subprocess.Popen] = None
         self._overlay_proc: Optional[subprocess.Popen] = None
+        self._overlay_state_file = Path(tempfile.gettempdir()) / "my_pc_agent_overlay.json"
+        self._overlay_state: dict = {
+            "visible": False,
+            "label": "my-pc-agent",
+            "click_seq": 0,
+        }
         self._last_pid: Optional[int] = None
 
     def ensure_helper(self, auto_build: bool = True) -> Optional[Path]:
@@ -192,22 +198,22 @@ class MacOSBackend(DesktopBackend):
                 return "ax_set_value"
         return super().set_element_value(element, text)
 
-    def set_overlay(self, window_id: Optional[str] = None, label: str = "", visible: bool = True) -> bool:
+    def _write_overlay_state(self) -> None:
+        try:
+            self._overlay_state_file.write_text(json.dumps(self._overlay_state), encoding="utf-8")
+        except OSError:
+            pass
+
+    def _ensure_overlay_daemon(self) -> bool:
         if self._overlay_proc and self._overlay_proc.poll() is None:
-            self._overlay_proc.terminate()
-            self._overlay_proc = None
-        if not visible:
             return True
         helper = self.ensure_helper(auto_build=False)
         if not helper:
             return False
-        win = self.find_window(window_id) if window_id else self.get_active_window()
-        if not win:
-            return False
-        x, y, w, h = win.bounds
+        self._write_overlay_state()
         try:
             self._overlay_proc = subprocess.Popen(
-                [str(helper), "overlay", str(x), str(y), str(w), str(h), label or "my-pc-agent", "3.0"],
+                [str(helper), "overlay-daemon", str(self._overlay_state_file)],
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
@@ -215,6 +221,51 @@ class MacOSBackend(DesktopBackend):
             return True
         except OSError:
             return False
+
+    def set_overlay(self, window_id: Optional[str] = None, label: str = "", visible: bool = True) -> bool:
+        if not self._ensure_overlay_daemon():
+            return False
+        self._overlay_state["visible"] = bool(visible)
+        if label:
+            self._overlay_state["label"] = label
+        if visible:
+            win = self.find_window(window_id) if window_id else self.get_active_window()
+            if win:
+                x, y, w, h = win.bounds
+                self._overlay_state.update({"x": x, "y": y, "w": w, "h": h})
+        self._write_overlay_state()
+        return True
+
+    def show_agent_cursor(self, x: int, y: int, label: str = "", is_click: bool = False) -> None:
+        if not self._ensure_overlay_daemon():
+            return
+        self._overlay_state["visible"] = True
+        self._overlay_state["cursor_x"] = float(x)
+        self._overlay_state["cursor_y"] = float(y)
+        if label:
+            self._overlay_state["label"] = label
+        if is_click:
+            self._overlay_state["click_seq"] = int(self._overlay_state.get("click_seq", 0)) + 1
+        self._write_overlay_state()
+
+    def click(self, x: int, y: int, double: bool = False) -> None:
+        rx, ry = self.real_point(x, y)
+        self.show_agent_cursor(rx, ry, label="Clicking...", is_click=True)
+        super().click(x, y, double=double)
+
+    def click_screen_point(self, x: int, y: int, double: bool = False) -> None:
+        self.show_agent_cursor(x, y, label="Clicking element...", is_click=True)
+        super().click_screen_point(x, y, double=double)
+
+    def type_at(self, x: int, y: int, text: str) -> None:
+        rx, ry = self.real_point(x, y)
+        self.show_agent_cursor(rx, ry, label="Typing...", is_click=True)
+        super().type_at(x, y, text)
+
+    def scroll(self, x: int, y: int, notches: int) -> None:
+        rx, ry = self.real_point(x, y)
+        self.show_agent_cursor(rx, ry, label="Scrolling...", is_click=False)
+        super().scroll(x, y, notches)
 
     def start_esc_watcher(self, cancel_file: str) -> bool:
         if self._esc_proc and self._esc_proc.poll() is None:

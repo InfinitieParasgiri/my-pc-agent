@@ -244,11 +244,16 @@ internal static class Program
         };
         form.Paint += (_, e) =>
         {
-            using var pen = new Pen(Color.DeepSkyBlue, 4);
-            e.Graphics.DrawRectangle(pen, 2, 2, w - 4, h - 4);
-            using var brush = new SolidBrush(Color.FromArgb(230, 0, 115, 215));
-            e.Graphics.FillRectangle(brush, 10, 10, Math.Min(w - 20, label.Length * 8 + 20), 24);
-            TextRenderer.DrawText(e.Graphics, label, SystemFonts.DefaultFont, new Point(18, 15), Color.White);
+            using var outerPen = new Pen(Color.FromArgb(140, 22, 22, 26), 18);
+            e.Graphics.DrawRectangle(outerPen, 9, 9, w - 18, h - 18);
+            using var innerPen = new Pen(Color.FromArgb(200, 195, 195, 205), 2);
+            e.Graphics.DrawRectangle(innerPen, 12, 12, w - 24, h - 24);
+            string text = $"*  {label}  -  Esc to stop";
+            int pillW = Math.Min(w - 32, text.Length * 7 + 28);
+            int pillX = Math.Max(16, (w - pillW) / 2);
+            using var brush = new SolidBrush(Color.FromArgb(220, 28, 28, 32));
+            e.Graphics.FillRectangle(brush, pillX, 18, pillW, 26);
+            TextRenderer.DrawText(e.Graphics, text, SystemFonts.DefaultFont, new Point(pillX + 12, 24), Color.WhiteSmoke);
         };
         var timer = new System.Windows.Forms.Timer { Interval = seconds * 1000 };
         timer.Tick += (_, _) => form.Close();
