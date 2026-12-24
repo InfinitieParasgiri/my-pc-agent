@@ -1,5 +1,5 @@
 {
   "name": "my-pc-agent",
-  "version": "0.1.0",
-  "description": "Control this PC (screen, mouse, keyboard, apps) and verify the result."
+  "version": "0.2.0",
+  "description": "Cross-platform Computer Use MCP plugin (macOS, Windows, Linux) with native accessibility trees, occluded window capture, safety gates, Esc kill-switch, overlay, and batched actions."
 }

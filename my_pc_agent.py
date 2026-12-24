@@ -1,158 +1,404 @@
-"""My PC agent: an MCP server for Windows, macOS and Linux (X11). Main screen only.
+"""My PC agent: cross-platform Computer Use MCP server for macOS, Windows, and Linux.
 
-Install:  see README.md
-Stop:     push the mouse into a corner of the screen.
+Features:
+- Backward-compatible pixel tools (screenshot, zoom, click, type_at, press_keys, press_at, scroll, wait, open_app)
+- Native OS window management & occluded window capture (list_windows, focus_window, capture_window)
+- Accessibility tree snapshots & token-efficient diffs (get_ui_tree, click_element, set_element_value)
+- Batched multi-step runner with kill-switch checks between steps (run_steps)
+- Click-through visual focus overlay (set_overlay)
+- Safety guardrails (blocked apps/titles/hotkeys) + Esc kill-switch + audit log
 """
-import io
-import logging
-import shutil
-import subprocess
-import sys
 import time
-from pathlib import Path
+from typing import Any, Dict, List, Optional
 
-import pyautogui
 from mcp.server.fastmcp import FastMCP, Image
 
+from ax_diff import AxStateTracker
+from backends import get_backend
+from safety import (
+    ActionCancelled,
+    CANCEL_FILE,
+    CancellationController,
+    SafetyPolicy,
+    SafetyViolation,
+    configure_logging,
+)
+
 mcp = FastMCP("my-pc-agent")
-pyautogui.PAUSE = 0.3
-logging.basicConfig(filename=Path.home() / "my-pc-agent.log",
-                    level=logging.INFO, format="%(asctime)s %(message)s")
-
-MAX_WIDTH = 1280
-
-
-def scale():
-    return max(pyautogui.size()[0] / MAX_WIDTH, 1)
+logger = configure_logging()
+policy = SafetyPolicy.load()
+canceller = CancellationController(CANCEL_FILE)
+ax_tracker = AxStateTracker()
+backend = get_backend()
 
 
-def real(x, y):
-    """Screenshot coordinates -> screen coordinates."""
-    point = round(x * scale()), round(y * scale())
-    width, height = pyautogui.size()
-    if not (0 <= point[0] < width and 0 <= point[1] < height):
-        raise ValueError("Point is outside the screen")
-    return point
+def _png_image(data: bytes) -> Image:
+    return Image(data=data, format="png")
 
 
-def png(picture):
-    buffer = io.BytesIO()
-    picture.save(buffer, format="PNG")
-    return Image(data=buffer.getvalue(), format="png")
+def _look() -> Image:
+    return _png_image(backend.capture_screen_png())
 
 
-def look():
-    width, height = pyautogui.size()
-    # Resize from real pixels (Retina has more) to one fixed coordinate space.
-    size = round(width / scale()), round(height / scale())
-    return png(pyautogui.screenshot().resize(size))
+def _done(message: str, include_screenshot: bool = True):
+    logger.info(message)
+    if include_screenshot:
+        time.sleep(0.8)
+        return [message, _look()]
+    return message
 
 
-def done(message):
-    """Log the action and return a fresh screenshot."""
-    logging.info(message)
-    time.sleep(1)
-    return [message, look()]
+def _guard_active_window() -> None:
+    """Check if the currently focused window is on the safety blocklist."""
+    try:
+        active = backend.get_active_window()
+    except Exception:
+        active = None
+    if active:
+        policy.check_app(active.app_name, active.title, active.bundle_id)
 
+
+def _before_action(check_window: bool = True) -> None:
+    canceller.check()
+    if check_window:
+        _guard_active_window()
+
+
+# ---------------------------------------------------------------------------
+# Original backward-compatible tools
+# ---------------------------------------------------------------------------
 
 @mcp.tool()
 def screenshot():
     """See the screen. Use these coordinates in other tools."""
-    return look()
+    canceller.check()
+    return _look()
 
 
 @mcp.tool()
 def zoom(left: int, top: int, right: int, bottom: int):
     """Read small text. Click coordinates still come from screenshot()."""
-    shot = pyautogui.screenshot()
-    ratio = shot.width / pyautogui.size()[0]
-    corners = (*real(left, top), *real(right, bottom))
-    return png(shot.crop(tuple(round(value * ratio) for value in corners)))
-
-
-def search_and_enter(key, name):
-    pyautogui.hotkey(*key)
-    time.sleep(1)
-    pyautogui.write(name, interval=0.05)
-    time.sleep(1.5)
-    pyautogui.press("enter")
+    canceller.check()
+    return _png_image(backend.capture_zoom_png(left, top, right, bottom))
 
 
 @mcp.tool()
 def open_app(name: str):
     """Open any installed app by name."""
-    if sys.platform == "darwin":
-        result = subprocess.run(["open", "-a", name], capture_output=True, text=True)
-        if result.returncode != 0:
-            raise ValueError(result.stderr.strip())
-    elif sys.platform == "win32":
-        search_and_enter(["win"], name)
-    elif shutil.which(name):
-        subprocess.Popen([name], stdin=subprocess.DEVNULL,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    else:
-        search_and_enter(["win"], name)  # Super key menu (GNOME, KDE)
-    time.sleep(2)
-    return done(f"Tried to open {name}; check the screen")
-
-
-def check(keys):
-    keys = [key.lower() for key in keys]
-    if not keys or any(key not in pyautogui.KEYBOARD_KEYS for key in keys):
-        raise ValueError("Unknown key name")
-    return keys
+    canceller.check()
+    policy.check_app(app_name=name)
+    backend.open_app(name)
+    return _done(f"Tried to open {name}; check the screen")
 
 
 @mcp.tool()
-def press_keys(keys: list[str]):
-    """Press any key or shortcut. On macOS use "command" where others use "ctrl"."""
-    keys = check(keys)
-    pyautogui.hotkey(*keys)
-    return done(f"Pressed {'+'.join(keys)}")
+def press_keys(keys: List[str]):
+    """Press any key or shortcut. On macOS use 'command' where others use 'ctrl'."""
+    _before_action(check_window=True)
+    policy.check_hotkey(keys)
+    checked = backend.press_keys(keys)
+    return _done(f"Pressed {'+'.join(checked)}")
 
 
 @mcp.tool()
 def click(x: int, y: int, double: bool = False):
-    """Click a point."""
-    pyautogui.click(*real(x, y), clicks=2 if double else 1, interval=0.1)
-    return done(f"Clicked {x},{y}")
+    """Click a point using screenshot() coordinates."""
+    _before_action(check_window=True)
+    backend.click(x, y, double=double)
+    return _done(f"Clicked {x},{y}" + (" (double)" if double else ""))
 
 
 @mcp.tool()
-def type_at(x: int, y: int, text: str):
-    """Click a box and type English text."""
-    pyautogui.click(*real(x, y))
-    pyautogui.write(text, interval=0.02)
-    return done(f"Typed {len(text)} characters")
+def type_at(x: int, y: int, text: str, sensitive: bool = False):
+    """Click a box and type English text. Set sensitive=True to avoid logging details."""
+    _before_action(check_window=True)
+    backend.type_at(x, y, text)
+    msg = "Typed sensitive text" if sensitive else f"Typed {len(text)} characters at {x},{y}"
+    return _done(msg)
 
 
 @mcp.tool()
-def press_at(x: int, y: int, keys: list[str]):
+def press_at(x: int, y: int, keys: List[str]):
     """Click a window, then press a key or shortcut."""
-    keys = check(keys)
-    pyautogui.click(*real(x, y))
-    pyautogui.hotkey(*keys)
-    return done(f"Pressed {'+'.join(keys)}")
+    _before_action(check_window=True)
+    policy.check_hotkey(keys)
+    checked = backend.press_at(x, y, keys)
+    return _done(f"Pressed {'+'.join(checked)} at {x},{y}")
 
 
 @mcp.tool()
 def scroll(x: int, y: int, notches: int):
     """Scroll at a point. Negative goes down."""
-    pyautogui.moveTo(*real(x, y))
-    step = {"win32": 120, "darwin": 5}.get(sys.platform, 1)
-    pyautogui.scroll(notches * step)
-    return done(f"Scrolled {notches}")
+    _before_action(check_window=True)
+    backend.scroll(x, y, notches)
+    return _done(f"Scrolled {notches} at {x},{y}")
 
 
 @mcp.tool()
 def wait(seconds: float):
     """Wait up to 10 seconds for something to load."""
-    time.sleep(min(max(seconds, 0), 10))
-    return done("Waited")
+    clamped = min(max(seconds, 0.0), 10.0)
+    end = time.time() + clamped
+    while time.time() < end:
+        canceller.check()
+        time.sleep(min(0.1, max(0.0, end - time.time())))
+    return _done(f"Waited {clamped:.1f}s")
+
+
+# ---------------------------------------------------------------------------
+# Native window & accessibility tools
+# ---------------------------------------------------------------------------
+
+@mcp.tool()
+def list_windows():
+    """List visible desktop windows with IDs, titles, bounds, and active state."""
+    canceller.check()
+    return [w.to_dict() for w in backend.list_windows()]
+
+
+@mcp.tool()
+def focus_window(window_id: str):
+    """Bring a window to the front by window_id from list_windows()."""
+    canceller.check()
+    win = backend.find_window(window_id)
+    if win:
+        policy.check_app(win.app_name, win.title, win.bundle_id)
+    ok = backend.focus_window(window_id)
+    if not ok:
+        raise RuntimeError(f"Could not focus window {window_id}")
+    return _done(f"Focused window {window_id}", include_screenshot=False)
+
+
+@mcp.tool()
+def capture_window(window_id: str):
+    """Capture a specific window (supports occluded windows on macOS/Windows)."""
+    canceller.check()
+    win = backend.find_window(window_id)
+    if win:
+        policy.check_app(win.app_name, win.title, win.bundle_id)
+    data, mode = backend.capture_window_png(window_id)
+    logger.info("Captured window %s via %s", window_id, mode)
+    return [f"Captured window {window_id} ({mode})", _png_image(data)]
+
+
+@mcp.tool()
+def get_ui_tree(
+    window_id: Optional[str] = None,
+    max_depth: int = 5,
+    max_nodes: int = 120,
+    diff_only: bool = True,
+):
+    """Get a token-efficient accessibility tree snapshot (or diff vs previous snapshot).
+
+    Returns clickable element refs like [e1], [e2] usable with click_element / set_element_value.
+    """
+    canceller.check()
+    win = backend.find_window(window_id) if window_id else backend.get_active_window()
+    if win:
+        policy.check_app(win.app_name, win.title, win.bundle_id)
+    window_key, elements = backend.get_ui_tree(
+        window_id=window_id,
+        max_depth=max(1, min(max_depth, 10)),
+        max_nodes=max(10, min(max_nodes, 400)),
+    )
+    if not elements:
+        return {
+            "mode": "empty",
+            "window_key": window_key,
+            "count": 0,
+            "tree": "(no accessibility elements available — check OS permissions or use screenshot())",
+        }
+    return ax_tracker.record(window_key, elements, diff_only=diff_only)
+
+
+@mcp.tool()
+def click_element(ref: str, double: bool = False):
+    """Click/press an element ref (e.g. 'e3') from the latest get_ui_tree() snapshot."""
+    _before_action(check_window=True)
+    elem = ax_tracker.get_element(ref)
+    if elem is None:
+        raise ValueError(f"Unknown element ref '{ref}'. Call get_ui_tree() first.")
+    method = backend.click_element(elem, double=double)
+    return _done(f"Activated {ref} ({elem.role} {elem.title!r}) via {method}")
+
+
+@mcp.tool()
+def set_element_value(ref: str, text: str, sensitive: bool = False):
+    """Set text on an element ref from get_ui_tree() via native AX/UIA or click+type."""
+    _before_action(check_window=True)
+    elem = ax_tracker.get_element(ref)
+    if elem is None:
+        raise ValueError(f"Unknown element ref '{ref}'. Call get_ui_tree() first.")
+    method = backend.set_element_value(elem, text)
+    label = "sensitive text" if sensitive else f"{len(text)} chars"
+    return _done(f"Set {label} on {ref} via {method}")
+
+
+# ---------------------------------------------------------------------------
+# Batched multi-step runner
+# ---------------------------------------------------------------------------
+
+def _execute_step(step: Dict[str, Any]) -> str:
+    action = str(step.get("action", "")).strip().lower()
+    if not action:
+        raise ValueError("Step is missing 'action'")
+
+    if action == "click":
+        _before_action(check_window=True)
+        backend.click(int(step["x"]), int(step["y"]), double=bool(step.get("double", False)))
+        return f"click({step['x']},{step['y']})"
+    if action == "type_at":
+        _before_action(check_window=True)
+        backend.type_at(int(step["x"]), int(step["y"]), str(step["text"]))
+        return "type_at(sensitive)" if step.get("sensitive") else f"type_at({len(str(step['text']))} chars)"
+    if action == "press_keys":
+        _before_action(check_window=True)
+        keys = list(step["keys"])
+        policy.check_hotkey(keys)
+        checked = backend.press_keys(keys)
+        return f"press_keys({'+'.join(checked)})"
+    if action == "scroll":
+        _before_action(check_window=True)
+        backend.scroll(int(step["x"]), int(step["y"]), int(step["notches"]))
+        return f"scroll({step['notches']})"
+    if action == "wait":
+        secs = min(max(float(step.get("seconds", 0.5)), 0.0), 10.0)
+        end = time.time() + secs
+        while time.time() < end:
+            canceller.check()
+            time.sleep(min(0.1, max(0.0, end - time.time())))
+        return f"wait({secs:.1f}s)"
+    if action == "click_element":
+        _before_action(check_window=True)
+        elem = ax_tracker.get_element(str(step["ref"]))
+        if elem is None:
+            raise ValueError(f"Unknown element ref '{step['ref']}'")
+        method = backend.click_element(elem, double=bool(step.get("double", False)))
+        return f"click_element({step['ref']},{method})"
+    if action == "set_element_value":
+        _before_action(check_window=True)
+        elem = ax_tracker.get_element(str(step["ref"]))
+        if elem is None:
+            raise ValueError(f"Unknown element ref '{step['ref']}'")
+        method = backend.set_element_value(elem, str(step["text"]))
+        return f"set_element_value({step['ref']},{method})"
+    if action == "focus_window":
+        canceller.check()
+        wid = str(step["window_id"])
+        win = backend.find_window(wid)
+        if win:
+            policy.check_app(win.app_name, win.title, win.bundle_id)
+        if not backend.focus_window(wid):
+            raise RuntimeError(f"Could not focus window {wid}")
+        return f"focus_window({wid})"
+    if action == "open_app":
+        canceller.check()
+        name = str(step["name"])
+        policy.check_app(app_name=name)
+        backend.open_app(name)
+        return f"open_app({name})"
+
+    raise ValueError(f"Unsupported step action: {action}")
+
+
+@mcp.tool()
+def run_steps(steps: List[Dict[str, Any]], stop_on_error: bool = True, return_diff: bool = True):
+    """Run a batch of desktop actions in sequence with safety gates and kill-switch checks.
+
+    Supported step actions: click, type_at, press_keys, scroll, wait,
+    click_element, set_element_value, focus_window, open_app.
+    """
+    if len(steps) > policy.max_steps_per_batch:
+        raise ValueError(f"Too many steps ({len(steps)} > max {policy.max_steps_per_batch})")
+
+    results: List[Dict[str, Any]] = []
+    for idx, step in enumerate(steps, start=1):
+        try:
+            canceller.check()
+            summary = _execute_step(step)
+            logger.info("Batch step %d/%d ok: %s", idx, len(steps), summary)
+            results.append({"step": idx, "ok": True, "summary": summary})
+        except (ActionCancelled, SafetyViolation) as exc:
+            logger.warning("Batch step %d/%d stopped: %s", idx, len(steps), exc)
+            results.append({"step": idx, "ok": False, "error": str(exc), "stopped": True})
+            break
+        except Exception as exc:
+            logger.warning("Batch step %d/%d error: %s", idx, len(steps), exc)
+            results.append({"step": idx, "ok": False, "error": str(exc)})
+            if stop_on_error:
+                break
+
+    payload: Dict[str, Any] = {
+        "completed": sum(1 for r in results if r.get("ok")),
+        "total": len(steps),
+        "results": results,
+    }
+    if return_diff:
+        try:
+            window_key, elements = backend.get_ui_tree()
+            if elements:
+                payload["ui_diff"] = ax_tracker.record(window_key, elements, diff_only=True)
+        except Exception:
+            pass
+    return payload
+
+
+# ---------------------------------------------------------------------------
+# Overlay, kill-switch, and diagnostics
+# ---------------------------------------------------------------------------
+
+@mcp.tool()
+def set_overlay(window_id: Optional[str] = None, label: str = "my-pc-agent", visible: bool = True):
+    """Show or hide the click-through visual indicator border over a window."""
+    ok = backend.set_overlay(window_id=window_id, label=label, visible=visible)
+    return {"ok": ok, "visible": visible}
+
+
+@mcp.tool()
+def cancel_actions(reason: str = "Cancelled by tool call"):
+    """Trigger the global kill-switch to stop pending or batched actions."""
+    canceller.trigger(reason)
+    logger.warning("Kill-switch triggered: %s", reason)
+    return {"cancelled": True, "reason": reason}
+
+
+@mcp.tool()
+def reset_cancel():
+    """Clear the kill-switch flag so actions can resume."""
+    canceller.reset()
+    logger.info("Kill-switch reset")
+    return {"cancelled": False}
+
+
+@mcp.tool()
+def safety_status():
+    """Inspect active safety policy, kill-switch state, and backend capabilities."""
+    return {
+        "cancelled": canceller.is_cancelled(),
+        "last_cancel_reason": canceller.last_reason,
+        "policy": policy.to_dict(),
+        "capabilities": backend.capabilities(),
+    }
+
+
+@mcp.tool()
+def capabilities():
+    """Report which native OS features are available on this machine."""
+    return backend.capabilities()
 
 
 def main():
-    mcp.run()
+    try:
+        backend.start_esc_watcher(str(CANCEL_FILE))
+    except Exception:
+        pass
+    try:
+        mcp.run()
+    finally:
+        try:
+            backend.stop_esc_watcher()
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":

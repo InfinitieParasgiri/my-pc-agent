@@ -4,12 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "my-pc-agent"
-version = "0.1.0"
-requires-python = ">=3.10"
+version = "0.2.0"
+requires-python = ">=3.9"
 dependencies = ["mcp>=1.10,<2", "pyautogui", "pillow"]
 
 [project.scripts]
 my-pc-agent = "my_pc_agent:main"
 
 [tool.setuptools]
-py-modules = ["my_pc_agent"]
+py-modules = ["my_pc_agent", "safety", "ax_diff"]
+packages = ["backends"]

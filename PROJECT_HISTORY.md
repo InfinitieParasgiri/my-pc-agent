@@ -1,0 +1,25 @@
+# Project History — my-pc-agent
+
+## 2026-12-24 — Cross-Platform Computer Use Architecture (v0.2.0)
+- **Feature:** Upgraded `my-pc-agent` from a basic `pyautogui` MCP server to a cross-platform (macOS, Windows, Linux) Computer Use plugin inspired by `WebisityStudio/antigravity-computer-use`, with zero new Python dependencies.
+- **Files added:**
+  - `safety.py` — `SafetyPolicy` (blocked apps, sensitive title keywords, dangerous hotkeys, optional `~/.my-pc-agent-policy.json`), `CancellationController` (thread + flag-file kill-switch), and logging setup.
+  - `ax_diff.py` — `UiElement` model, compact `[e1]` ref serializer, and `AxStateTracker` for token-efficient UI diffs (`+`, `~`, `-`).
+  - `backends/__init__.py`, `backends/base.py`, `backends/fallback.py` — shared backend factory & `DesktopBackend` interface with `pyautogui` fallbacks.
+  - `backends/macos.py`, `helpers/macos/MacHelper.swift`, `helpers/macos/build.sh` — native macOS Swift helper (`permissions`, `list-windows`, `ax-tree`, `ax-press`, `ax-set-value`, `focus-window`, click-through `overlay`, global Esc `watch-esc`) + `screencapture -l` occluded window capture.
+  - `backends/windows.py`, `helpers/windows/WinCuaHelper.csproj`, `helpers/windows/WinCuaHelper.cs`, `helpers/windows/build.ps1` — Windows backend with built-in Win32 `ctypes` window listing & Esc watcher plus optional .NET 8 UI Automation / `PrintWindow` / overlay helper.
+  - `backends/linux.py`, `helpers/linux/README.md` — Linux backend for X11 (`wmctrl`, `xdotool`, `import`) & Wayland (`grim`, `ydotool`) plus AT-SPI2 accessibility tree support.
+  - `tests/test_core.py` — unit tests for safety gates, cancellation, AX diffing, and backend selection.
+- **Files modified:**
+  - `my_pc_agent.py` — kept all 9 original tools and added `list_windows`, `focus_window`, `capture_window`, `get_ui_tree`, `click_element`, `set_element_value`, `run_steps`, `set_overlay`, `cancel_actions`, `reset_cancel`, `safety_status`, `capabilities`.
+  - `plugin.json` — bumped to `0.2.0` with updated description.
+  - `pyproject.toml` — bumped to `0.2.0`, added `py-modules = ["my_pc_agent", "safety", "ax_diff"]` and `packages = ["backends"]` (no new dependencies).
+  - `README.md` — documented cross-platform setup, new tools, safety policy, and kill-switch.
+- **Verification:**
+  - `python3 -m py_compile` passed on all Python modules.
+  - `python3 -m unittest discover -s tests -v`: 12/12 passed.
+  - Compiled `helpers/macos/my_pc_agent_macos` with Swift 6.4.2; live-verified `permissions` and `list-windows`.
+- **Pending tasks:**
+  - Grant macOS **Accessibility** and **Screen Recording** permissions to test `get_ui_tree`, `click_element`, and `capture_window` live.
+  - Build/verify `helpers/windows/WinCuaHelper.exe` on a Windows 10/11 machine and test Linux backend on X11/Wayland.
+  - Update `YOUR_USERNAME` in `mcp_config.json` when publishing/installing via GitHub, or install locally.
