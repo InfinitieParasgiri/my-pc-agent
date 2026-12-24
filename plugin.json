@@ -1,0 +1,5 @@
+{
+  "name": "my-pc-agent",
+  "version": "0.1.0",
+  "description": "Control this PC (screen, mouse, keyboard, apps) and verify the result."
+}

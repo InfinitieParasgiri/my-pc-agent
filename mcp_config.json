@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "my-pc-agent": {
+      "command": "uvx",
+      "args": ["--from", "git+https://github.com/YOUR_USERNAME/my-pc-agent", "my-pc-agent"]
+    }
+  }
+}
