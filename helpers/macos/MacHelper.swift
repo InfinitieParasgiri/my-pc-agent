@@ -275,8 +275,8 @@ func cmdFocusWindow(pid: Int32) {
 }
 
 final class BlurBorderView: NSVisualEffectView {
-    var borderThickness: CGFloat = 14
-    var cornerRadius: CGFloat = 16
+    var borderThickness: CGFloat = 0
+    var cornerRadius: CGFloat = 0
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -285,6 +285,7 @@ final class BlurBorderView: NSVisualEffectView {
         state = .active
         appearance = NSAppearance(named: .aqua)
         wantsLayer = true
+        isHidden = true
     }
 
     required init?(coder: NSCoder) {
@@ -292,22 +293,11 @@ final class BlurBorderView: NSVisualEffectView {
     }
 
     func updateMask() {
-        let maskLayer = CAShapeLayer()
-        maskLayer.frame = bounds
-        let outer = CGMutablePath()
-        outer.addRect(bounds)
-        let innerRect = bounds.insetBy(dx: borderThickness, dy: borderThickness)
-        if innerRect.width > 0 && innerRect.height > 0 {
-            outer.addRoundedRect(in: innerRect, cornerWidth: cornerRadius, cornerHeight: cornerRadius)
-        }
-        maskLayer.path = outer
-        maskLayer.fillRule = .evenOdd
-        layer?.mask = maskLayer
+        // Gradient fade edge renders cleanly in OverlayView with zero corner radius artifacts.
     }
 
     override func layout() {
         super.layout()
-        updateMask()
     }
 }
 
@@ -329,27 +319,31 @@ final class OverlayView: NSView {
         // Subtle breathing white glow (0.82 .. 1.08)
         let pulse = 0.95 + 0.13 * sin(breathPhase)
 
-        // Soft white frosted blur glow around the entire screen/window border
-        let layers: [(CGFloat, CGFloat)] = [
-            (30, 0.08),
-            (22, 0.14),
-            (14, 0.24),
-            (7, 0.38),
-        ]
-        for (inset, alpha) in layers {
-            let rect = bounds.insetBy(dx: inset / 2, dy: inset / 2)
-            guard rect.width > 4 && rect.height > 4 else { continue }
-            let path = NSBezierPath(roundedRect: rect, xRadius: 16, yRadius: 16)
-            path.lineWidth = inset
-            NSColor(calibratedWhite: 1.0, alpha: min(0.75, alpha * pulse)).setStroke()
-            path.stroke()
+        // Smooth 4-edge white gradient fade (zero chunky corner radius, Apple Intelligence-style glow)
+        let glowSize: CGFloat = 34
+        let edgeColor = NSColor(calibratedWhite: 1.0, alpha: min(0.70, 0.44 * pulse))
+        let midColor = NSColor(calibratedWhite: 1.0, alpha: min(0.32, 0.16 * pulse))
+        let clearColor = NSColor(calibratedWhite: 1.0, alpha: 0.0)
+        if let gradient = NSGradient(colorsAndLocations: (edgeColor, 0.0), (midColor, 0.35), (clearColor, 1.0)) {
+            // Top edge (downward)
+            let topRect = NSRect(x: 0, y: bounds.height - glowSize, width: bounds.width, height: glowSize)
+            gradient.draw(in: topRect, angle: -90)
+            // Bottom edge (upward)
+            let bottomRect = NSRect(x: 0, y: 0, width: bounds.width, height: glowSize)
+            gradient.draw(in: bottomRect, angle: 90)
+            // Left edge (rightward)
+            let leftRect = NSRect(x: 0, y: 0, width: glowSize, height: bounds.height)
+            gradient.draw(in: leftRect, angle: 0)
+            // Right edge (leftward)
+            let rightRect = NSRect(x: bounds.width - glowSize, y: 0, width: glowSize, height: bounds.height)
+            gradient.draw(in: rightRect, angle: 180)
         }
 
-        // Crisp bright white inner rim
-        let rimPath = NSBezierPath(roundedRect: bounds.insetBy(dx: borderThickness, dy: borderThickness), xRadius: 14, yRadius: 14)
-        rimPath.lineWidth = 2.0
-        NSColor(calibratedWhite: 1.0, alpha: min(0.95, 0.72 * pulse)).setStroke()
-        rimPath.stroke()
+        // Ultra-crisp 1.5px bright white edge hairline flush with the screen edges
+        let edgeLine = NSBezierPath(rect: bounds.insetBy(dx: 0.75, dy: 0.75))
+        edgeLine.lineWidth = 1.5
+        NSColor(calibratedWhite: 1.0, alpha: min(0.95, 0.78 * pulse)).setStroke()
+        edgeLine.stroke()
 
         // Optional target element highlight box
         if let hRect = highlightRect, highlightAlpha > 0.02 {
@@ -620,10 +614,26 @@ func cmdOverlayDaemon(stateFile: String) {
     var isVisible = false
     let stateURL = URL(fileURLWithPath: stateFile)
 
+    let cancelURL = URL(fileURLWithPath: NSHomeDirectory() + "/.my-pc-agent.cancel")
+    var lastCancelMtime = Date.distantPast
     // Always cover the full screen with the white frosted blur border.
     blur.updateMask()
 
     let pollTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { _ in
+        // Instant kill-switch reaction: hide overlay + PiP immediately when Esc writes the cancel file.
+        if let cAttrs = try? FileManager.default.attributesOfItem(atPath: cancelURL.path),
+           let cMod = cAttrs[.modificationDate] as? Date,
+           cMod > lastCancelMtime {
+            lastCancelMtime = cMod
+            if isVisible {
+                isVisible = false
+                NSAnimationContext.runAnimationGroup { ctx in
+                    ctx.duration = 0.12
+                    window.animator().alphaValue = 0.0
+                    pipWindow.animator().alphaValue = 0.0
+                }
+            }
+        }
         if let attrs = try? FileManager.default.attributesOfItem(atPath: stateFile),
            let modDate = attrs[.modificationDate] as? Date,
            modDate > lastStateMod,

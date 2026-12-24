@@ -340,6 +340,10 @@ def run_steps(steps: List[Dict[str, Any]], stop_on_error: bool = True, return_di
             results.append({"step": idx, "ok": True, "summary": summary})
         except (ActionCancelled, SafetyViolation) as exc:
             logger.warning("Batch step %d/%d stopped: %s", idx, len(steps), exc)
+            try:
+                backend.set_overlay(visible=False)
+            except Exception:
+                pass
             results.append({"step": idx, "ok": False, "error": str(exc), "stopped": True})
             break
         except Exception as exc:

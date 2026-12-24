@@ -320,6 +320,11 @@ class MacOSBackend(DesktopBackend):
         helper = self.ensure_helper(auto_build=False)
         if not helper:
             return False
+        # Prevent orphaned overlay daemons from stacking across restarts.
+        try:
+            subprocess.run(["pkill", "-f", "my_pc_agent_macos overlay-daemon"], capture_output=True, timeout=2)
+        except (OSError, subprocess.SubprocessError):
+            pass
         self._write_overlay_state()
         try:
             self._overlay_proc = subprocess.Popen(

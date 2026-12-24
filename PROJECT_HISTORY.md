@@ -65,3 +65,24 @@
 - **Speed:** Reduced `_done()` post-action sleep in `my_pc_agent.py` from `0.8s` to `0.15s`.
 - **Files modified:** `helpers/macos/MacHelper.swift`, `backends/macos.py`, `my_pc_agent.py`, `PROJECT_HISTORY.md`.
 - **Verification:** Recompiled & ad-hoc signed `my_pc_agent_macos` (0 warnings); `py_compile` passed; `unittest` 12/12 passed; synced to global plugin.
+
+## 2026-12-24 — Instant Overlay Hide on Esc & Cleanup Orphaned Daemons
+- **Root cause:** `watch-esc` did catch `Esc` (wrote `~/.my-pc-agent.cancel`), but `overlay-daemon` never watched the cancel file so the white blur border & PiP stayed visible. Also found an orphaned `overlay-daemon` left over from a previous restart.
+- **Fix:** `overlay-daemon` now watches `~/.my-pc-agent.cancel` and hides the overlay + PiP in `0.12s` on `Esc`; `backends/macos.py` cleans up any stale `overlay-daemon` before starting a new one; `my_pc_agent.py` hides the overlay when `run_steps` catches `ActionCancelled`.
+- **Files modified:** `helpers/macos/MacHelper.swift`, `backends/macos.py`, `my_pc_agent.py`, `PROJECT_HISTORY.md`.
+- **Verification:** Compiled & ad-hoc signed (0 warnings), `py_compile` + `unittest` 12/12 passed, cleared orphaned daemons and synced to global plugin.
+
+## 2026-12-24 — Smooth 4-Edge White Gradient Glow (macOS + Windows)
+- **UI:** Replaced the rounded corner border with a smooth **4-edge white linear gradient fade** + crisp `1.5px` screen-edge hairline on macOS (`MacHelper.swift`) and matching 4-edge white gradient fade + frosted light pill on Windows (`WinCuaHelper.cs`). Zero awkward corner radius.
+- **Files modified:** `helpers/macos/MacHelper.swift`, `helpers/windows/WinCuaHelper.cs`, `PROJECT_HISTORY.md`.
+- **Verification:** Compiled & ad-hoc signed `my_pc_agent_macos` (0 warnings); `unittest` 12/12 passed; cleared stale overlay daemons and synced to global plugin.
+
+## 2026-12-24 — Full Windows 1:1 Feature Parity (`WinCuaHelper.cs` + `backends/windows.py`)
+- **Feature:** Brought Windows helper and backend to full 1:1 parity with macOS:
+  - Persistent stdin/stdout JSON-RPC `daemon` mode in `WinCuaHelper.cs` and `_rpc()` client in `backends/windows.py`.
+  - Native Win32/Unicode input (`SendInput` `KEYEVENTF_UNICODE`, `mouse_event` click/double/scroll).
+  - Persistent click-through `overlay-daemon` (`WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW`) with smooth 4-edge white gradient fade, breathing glow, frosted light status pill, smooth 60 FPS custom AI arrow + click-press bounce + ripple, target element highlight box, no 3s auto-hide, instant hide on `Esc` (watches `%USERPROFILE%\.my-pc-agent.cancel`).
+  - Floating bottom-right mini PiP preview card (`290x190`) with live background `PrintWindow` thumbnail, pulsing green dot, app name, and status.
+- **Files modified:** `helpers/windows/WinCuaHelper.cs`, `backends/windows.py`, `PROJECT_HISTORY.md`.
+- **Verification:** `py_compile` passed on all Python files; `unittest` 12/12 passed; synced to global plugin.
+- **Pending tasks:** Compile `WinCuaHelper.exe` via `.\helpers\windows\build.ps1` (.NET 8 SDK) and live-verify on Windows 10/11 (cannot compile/run WinForms/UIA on macOS).

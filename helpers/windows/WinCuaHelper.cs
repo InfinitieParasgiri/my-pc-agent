@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -11,6 +12,7 @@ namespace WinCuaHelper;
 
 internal static class Program
 {
+    // --- Win32 Window APIs ---
     [DllImport("user32.dll")]
     private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
@@ -39,15 +41,55 @@ internal static class Program
     [DllImport("user32.dll")]
     private static extern bool PrintWindow(IntPtr hWnd, IntPtr hdcBlt, uint nFlags);
 
+    [DllImport("user32.dll")]
+    private static extern bool SetCursorPos(int X, int Y);
+
+    [DllImport("user32.dll")]
+    private static extern void mouse_event(uint dwFlags, int dx, int dy, int dwData, UIntPtr dwExtraInfo);
+
+    [DllImport("user32.dll")]
+    private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+
     [StructLayout(LayoutKind.Sequential)]
     private struct RECT
     {
         public int Left, Top, Right, Bottom;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct INPUT
+    {
+        public uint type;
+        public InputUnion U;
+    }
+
+    [StructLayout(LayoutKind.Explicit)]
+    private struct InputUnion
+    {
+        [FieldOffset(0)] public KEYBDINPUT ki;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct KEYBDINPUT
+    {
+        public ushort wVk;
+        public ushort wScan;
+        public uint dwFlags;
+        public uint time;
+        public IntPtr dwExtraInfo;
+    }
+
+    private const uint INPUT_KEYBOARD = 1;
+    private const uint KEYEVENTF_KEYUP = 0x0002;
+    private const uint KEYEVENTF_UNICODE = 0x0004;
+    private const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
+    private const uint MOUSEEVENTF_LEFTUP = 0x0004;
+    private const uint MOUSEEVENTF_WHEEL = 0x0800;
+
     private static void WriteJson(object obj)
     {
         Console.WriteLine(JsonSerializer.Serialize(obj));
+        Console.Out.Flush();
     }
 
     [STAThread]
@@ -67,7 +109,12 @@ internal static class Program
             "ax-tree" when args.Length >= 2 => AxTree(args),
             "ax-press" when args.Length >= 3 => AxPress(args[1], args[2]),
             "ax-set-value" when args.Length >= 4 => AxSetValue(args[1], args[2], args[3]),
+            "click" when args.Length >= 3 => CmdClick(args),
+            "scroll" when args.Length >= 4 => CmdScroll(args),
+            "type" when args.Length >= 2 => CmdType(args[1]),
+            "daemon" => RunDaemon(),
             "overlay" when args.Length >= 5 => ShowOverlay(args),
+            "overlay-daemon" when args.Length >= 2 => RunOverlayDaemon(args[1]),
             _ => Unknown(args[0])
         };
     }
@@ -78,7 +125,77 @@ internal static class Program
         return 1;
     }
 
-    private static int ListWindows()
+    // --- Native Input Helpers ---
+    private static bool NativeClick(int x, int y, bool isDouble)
+    {
+        SetCursorPos(x, y);
+        int count = isDouble ? 2 : 1;
+        for (int i = 0; i < count; i++)
+        {
+            mouse_event(MOUSEEVENTF_LEFTDOWN, x, y, 0, UIntPtr.Zero);
+            Thread.Sleep(25);
+            mouse_event(MOUSEEVENTF_LEFTUP, x, y, 0, UIntPtr.Zero);
+            if (i + 1 < count) Thread.Sleep(45);
+        }
+        return true;
+    }
+
+    private static bool NativeScroll(int x, int y, int notches)
+    {
+        SetCursorPos(x, y);
+        int delta = notches * 120;
+        mouse_event(MOUSEEVENTF_WHEEL, 0, 0, delta, UIntPtr.Zero);
+        return true;
+    }
+
+    private static bool NativeTypeUnicode(string text)
+    {
+        var inputs = new List<INPUT>(text.Length * 2);
+        foreach (char ch in text)
+        {
+            inputs.Add(new INPUT
+            {
+                type = INPUT_KEYBOARD,
+                U = new InputUnion { ki = new KEYBDINPUT { wVk = 0, wScan = ch, dwFlags = KEYEVENTF_UNICODE } }
+            });
+            inputs.Add(new INPUT
+            {
+                type = INPUT_KEYBOARD,
+                U = new InputUnion { ki = new KEYBDINPUT { wVk = 0, wScan = ch, dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP } }
+            });
+        }
+        if (inputs.Count == 0) return true;
+        uint sent = SendInput((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf<INPUT>());
+        return sent == inputs.Count;
+    }
+
+    private static int CmdClick(string[] args)
+    {
+        if (!int.TryParse(args[1], out var x) || !int.TryParse(args[2], out var y)) { WriteJson(new { ok = false }); return 1; }
+        bool dbl = args.Length >= 4 && (args[3] == "1" || args[3].Equals("true", StringComparison.OrdinalIgnoreCase));
+        WriteJson(new { ok = NativeClick(x, y, dbl) });
+        return 0;
+    }
+
+    private static int CmdScroll(string[] args)
+    {
+        if (!int.TryParse(args[1], out var x) || !int.TryParse(args[2], out var y) || !int.TryParse(args[3], out var n))
+        {
+            WriteJson(new { ok = false });
+            return 1;
+        }
+        WriteJson(new { ok = NativeScroll(x, y, n) });
+        return 0;
+    }
+
+    private static int CmdType(string text)
+    {
+        WriteJson(new { ok = NativeTypeUnicode(text) });
+        return 0;
+    }
+
+    // --- Core Window & UIA Methods ---
+    private static List<object> GetWindowsList()
     {
         var active = GetForegroundWindow();
         var list = new List<object>();
@@ -107,41 +224,56 @@ internal static class Program
             });
             return true;
         }, IntPtr.Zero);
-        WriteJson(list);
+        return list;
+    }
+
+    private static int ListWindows()
+    {
+        WriteJson(GetWindowsList());
         return 0;
+    }
+
+    private static bool DoFocusWindow(string hwndStr)
+    {
+        if (!long.TryParse(hwndStr, out var hwndVal)) return false;
+        var hwnd = new IntPtr(hwndVal);
+        ShowWindow(hwnd, 9);
+        return SetForegroundWindow(hwnd);
     }
 
     private static int FocusWindow(string hwndStr)
     {
-        if (!long.TryParse(hwndStr, out var hwndVal)) { WriteJson(new { ok = false }); return 1; }
-        var hwnd = new IntPtr(hwndVal);
-        ShowWindow(hwnd, 9);
-        WriteJson(new { ok = SetForegroundWindow(hwnd) });
-        return 0;
+        var ok = DoFocusWindow(hwndStr);
+        WriteJson(new { ok });
+        return ok ? 0 : 1;
+    }
+
+    private static Bitmap? CaptureWindowBitmap(IntPtr hwnd)
+    {
+        if (!GetWindowRect(hwnd, out var r)) return null;
+        var w = Math.Max(1, r.Right - r.Left);
+        var h = Math.Max(1, r.Bottom - r.Top);
+        var bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+        using var g = Graphics.FromImage(bmp);
+        var hdc = g.GetHdc();
+        var ok = PrintWindow(hwnd, hdc, 2); // PW_RENDERFULLCONTENT
+        g.ReleaseHdc(hdc);
+        if (!ok) { bmp.Dispose(); return null; }
+        return bmp;
     }
 
     private static int CaptureWindow(string hwndStr, string outputPath)
     {
         if (!long.TryParse(hwndStr, out var hwndVal)) { WriteJson(new { ok = false }); return 1; }
-        var hwnd = new IntPtr(hwndVal);
-        if (!GetWindowRect(hwnd, out var r)) { WriteJson(new { ok = false }); return 1; }
-        var w = Math.Max(1, r.Right - r.Left);
-        var h = Math.Max(1, r.Bottom - r.Top);
-        using var bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb);
-        using var g = Graphics.FromImage(bmp);
-        var hdc = g.GetHdc();
-        var ok = PrintWindow(hwnd, hdc, 2); // PW_RENDERFULLCONTENT
-        g.ReleaseHdc(hdc);
-        if (ok) bmp.Save(outputPath, ImageFormat.Png);
-        WriteJson(new { ok });
-        return ok ? 0 : 1;
+        using var bmp = CaptureWindowBitmap(new IntPtr(hwndVal));
+        if (bmp == null) { WriteJson(new { ok = false }); return 1; }
+        bmp.Save(outputPath, ImageFormat.Png);
+        WriteJson(new { ok = true });
+        return 0;
     }
 
-    private static int AxTree(string[] args)
+    private static List<object> GetAxTreeList(long hwndVal, int maxDepth, int maxNodes)
     {
-        if (!long.TryParse(args[1], out var hwndVal)) { WriteJson(Array.Empty<object>()); return 1; }
-        int maxDepth = args.Length >= 3 && int.TryParse(args[2], out var d) ? d : 5;
-        int maxNodes = args.Length >= 4 && int.TryParse(args[3], out var n) ? n : 120;
         var root = AutomationElement.FromHandle(new IntPtr(hwndVal));
         var nodes = new List<object>();
 
@@ -183,82 +315,407 @@ internal static class Program
         }
 
         Walk(root, 0);
-        WriteJson(nodes);
+        return nodes;
+    }
+
+    private static int AxTree(string[] args)
+    {
+        if (!long.TryParse(args[1], out var hwndVal)) { WriteJson(Array.Empty<object>()); return 1; }
+        int maxDepth = args.Length >= 3 && int.TryParse(args[2], out var d) ? d : 5;
+        int maxNodes = args.Length >= 4 && int.TryParse(args[3], out var n) ? n : 120;
+        WriteJson(GetAxTreeList(hwndVal, maxDepth, maxNodes));
         return 0;
     }
 
-    private static int AxPress(string xStr, string yStr)
+    private static bool DoAxPress(double x, double y)
     {
-        if (!double.TryParse(xStr, out var x) || !double.TryParse(yStr, out var y))
-        {
-            WriteJson(new { ok = false });
-            return 1;
-        }
         var el = AutomationElement.FromPoint(new System.Windows.Point(x, y));
         if (el != null && el.TryGetCurrentPattern(InvokePattern.Pattern, out var pObj) && pObj is InvokePattern inv)
         {
             inv.Invoke();
-            WriteJson(new { ok = true, method = "uia_invoke" });
-            return 0;
+            return true;
         }
-        WriteJson(new { ok = false });
+        return false;
+    }
+
+    private static int AxPress(string xStr, string yStr)
+    {
+        if (!double.TryParse(xStr, out var x) || !double.TryParse(yStr, out var y)) { WriteJson(new { ok = false }); return 1; }
+        var ok = DoAxPress(x, y);
+        WriteJson(ok ? new { ok = true, method = "uia_invoke" } : new { ok = false });
         return 0;
     }
 
-    private static int AxSetValue(string xStr, string yStr, string text)
+    private static bool DoAxSetValue(double x, double y, string text)
     {
-        if (!double.TryParse(xStr, out var x) || !double.TryParse(yStr, out var y))
-        {
-            WriteJson(new { ok = false });
-            return 1;
-        }
         var el = AutomationElement.FromPoint(new System.Windows.Point(x, y));
         if (el != null && el.TryGetCurrentPattern(ValuePattern.Pattern, out var pObj) && pObj is ValuePattern vp)
         {
             vp.SetValue(text);
-            WriteJson(new { ok = true, method = "uia_set_value" });
-            return 0;
+            return true;
         }
-        WriteJson(new { ok = false });
+        return false;
+    }
+
+    private static int AxSetValue(string xStr, string yStr, string text)
+    {
+        if (!double.TryParse(xStr, out var x) || !double.TryParse(yStr, out var y)) { WriteJson(new { ok = false }); return 1; }
+        var ok = DoAxSetValue(x, y, text);
+        WriteJson(ok ? new { ok = true, method = "uia_set_value" } : new { ok = false });
         return 0;
+    }
+
+    // --- Persistent JSON-RPC Daemon ---
+    private static int RunDaemon()
+    {
+        string? line;
+        while ((line = Console.ReadLine()) != null)
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(line);
+                var root = doc.RootElement;
+                var cmd = root.TryGetProperty("cmd", out var cmdEl) ? cmdEl.GetString() ?? "" : "";
+                switch (cmd)
+                {
+                    case "list-windows":
+                        WriteJson(GetWindowsList());
+                        break;
+                    case "focus-window":
+                        var wid = root.TryGetProperty("window_id", out var wEl) ? wEl.GetString() ?? "" : "";
+                        WriteJson(new { ok = DoFocusWindow(wid) });
+                        break;
+                    case "ax-tree":
+                        long hwndVal = root.TryGetProperty("window_id", out var hw) && long.TryParse(hw.GetString(), out var pv) ? pv : 0;
+                        int maxDepth = root.TryGetProperty("max_depth", out var dEl) ? dEl.GetInt32() : 5;
+                        int maxNodes = root.TryGetProperty("max_nodes", out var nEl) ? nEl.GetInt32() : 120;
+                        WriteJson(hwndVal > 0 ? GetAxTreeList(hwndVal, maxDepth, maxNodes) : new List<object>());
+                        break;
+                    case "ax-press":
+                        double px = root.TryGetProperty("x", out var pxEl) ? pxEl.GetDouble() : 0;
+                        double py = root.TryGetProperty("y", out var pyEl) ? pyEl.GetDouble() : 0;
+                        WriteJson(new { ok = DoAxPress(px, py) });
+                        break;
+                    case "ax-set-value":
+                        double sx = root.TryGetProperty("x", out var sxEl) ? sxEl.GetDouble() : 0;
+                        double sy = root.TryGetProperty("y", out var syEl) ? syEl.GetDouble() : 0;
+                        string st = root.TryGetProperty("text", out var stEl) ? stEl.GetString() ?? "" : "";
+                        WriteJson(new { ok = DoAxSetValue(sx, sy, st) });
+                        break;
+                    case "click":
+                        int cx = root.TryGetProperty("x", out var cxEl) ? (int)Math.Round(cxEl.GetDouble()) : 0;
+                        int cy = root.TryGetProperty("y", out var cyEl) ? (int)Math.Round(cyEl.GetDouble()) : 0;
+                        bool dbl = root.TryGetProperty("double", out var dbEl) && dbEl.GetBoolean();
+                        WriteJson(new { ok = NativeClick(cx, cy, dbl) });
+                        break;
+                    case "scroll":
+                        int scx = root.TryGetProperty("x", out var scxEl) ? (int)Math.Round(scxEl.GetDouble()) : 0;
+                        int scy = root.TryGetProperty("y", out var scyEl) ? (int)Math.Round(scyEl.GetDouble()) : 0;
+                        int scn = root.TryGetProperty("notches", out var scnEl) ? scnEl.GetInt32() : 0;
+                        WriteJson(new { ok = NativeScroll(scx, scy, scn) });
+                        break;
+                    case "type":
+                        string tt = root.TryGetProperty("text", out var ttEl) ? ttEl.GetString() ?? "" : "";
+                        WriteJson(new { ok = NativeTypeUnicode(tt) });
+                        break;
+                    case "quit":
+                        WriteJson(new { ok = true });
+                        return 0;
+                    default:
+                        WriteJson(new { error = $"unknown_command: {cmd}" });
+                        break;
+                }
+            }
+            catch (Exception ex)
+            {
+                WriteJson(new { error = ex.Message });
+            }
+        }
+        return 0;
+    }
+
+    // --- Click-Through 4-Edge White Glow Overlay + AI Arrow + Mini PiP Preview ---
+    private sealed class ClickThroughForm : Form
+    {
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                cp.ExStyle |= 0x80000 | 0x20 | 0x80; // WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW
+                return cp;
+            }
+        }
+
+        public ClickThroughForm()
+        {
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            TopMost = true;
+            StartPosition = FormStartPosition.Manual;
+            DoubleBuffered = true;
+            BackColor = Color.Magenta;
+            TransparencyKey = Color.Magenta;
+        }
+    }
+
+    private static void DrawGlowBorder(Graphics g, int w, int h, string label, double breathPhase)
+    {
+        double pulse = 0.94 + 0.12 * Math.Sin(breathPhase);
+        int edgeA = Math.Min(200, (int)Math.Round(135 * pulse));
+        int grad = 32;
+
+        using (var tb = new LinearGradientBrush(new Rectangle(0, 0, w, grad), Color.FromArgb(edgeA, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), 90f))
+            g.FillRectangle(tb, 0, 0, w, grad);
+        using (var bb = new LinearGradientBrush(new Rectangle(0, h - grad, w, grad), Color.FromArgb(0, 255, 255, 255), Color.FromArgb(edgeA, 255, 255, 255), 90f))
+            g.FillRectangle(bb, 0, h - grad, w, grad);
+        using (var lb = new LinearGradientBrush(new Rectangle(0, 0, grad, h), Color.FromArgb(edgeA, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), 0f))
+            g.FillRectangle(lb, 0, 0, grad, h);
+        using (var rb = new LinearGradientBrush(new Rectangle(w - grad, 0, grad, h), Color.FromArgb(0, 255, 255, 255), Color.FromArgb(edgeA, 255, 255, 255), 0f))
+            g.FillRectangle(rb, w - grad, 0, grad, h);
+
+        using var rim = new Pen(Color.FromArgb(Math.Min(245, (int)Math.Round(205 * pulse)), 255, 255, 255), 2f);
+        g.DrawRectangle(rim, 0, 0, w - 1, h - 1);
+
+        if (!string.IsNullOrEmpty(label))
+        {
+            string text = $"*  {label}  -  Esc to stop";
+            using var font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+            var sz = TextRenderer.MeasureText(text, font);
+            int pillW = Math.Min(w - 32, sz.Width + 24);
+            int pillH = sz.Height + 10;
+            int pillX = Math.Max(16, (w - pillW) / 2);
+            using var bg = new SolidBrush(Color.FromArgb(232, 248, 248, 252));
+            using var border = new Pen(Color.White, 1.2f);
+            g.FillRectangle(bg, pillX, 16, pillW, pillH);
+            g.DrawRectangle(border, pillX, 16, pillW, pillH);
+            TextRenderer.DrawText(g, text, font, new Point(pillX + 12, 21), Color.FromArgb(24, 24, 30));
+        }
     }
 
     private static int ShowOverlay(string[] args)
     {
         int x = int.Parse(args[1]);
         int y = int.Parse(args[2]);
-        int w = Math.Max(120, int.Parse(args[3]));
-        int h = Math.Max(48, int.Parse(args[4]));
+        int w = Math.Max(160, int.Parse(args[3]));
+        int h = Math.Max(80, int.Parse(args[4]));
         string label = args.Length >= 6 ? args[5] : "my-pc-agent";
-        int seconds = args.Length >= 7 && int.TryParse(args[6], out var s) ? Math.Clamp(s, 1, 30) : 3;
+        int seconds = args.Length >= 7 && int.TryParse(args[6], out var s) ? Math.Clamp(s, 1, 60) : 3;
 
-        using var form = new Form
-        {
-            FormBorderStyle = FormBorderStyle.None,
-            ShowInTaskbar = false,
-            TopMost = true,
-            StartPosition = FormStartPosition.Manual,
-            Bounds = new Rectangle(x, y, w, h),
-            BackColor = Color.Magenta,
-            TransparencyKey = Color.Magenta
-        };
-        form.Paint += (_, e) =>
-        {
-            using var outerPen = new Pen(Color.FromArgb(140, 22, 22, 26), 18);
-            e.Graphics.DrawRectangle(outerPen, 9, 9, w - 18, h - 18);
-            using var innerPen = new Pen(Color.FromArgb(200, 195, 195, 205), 2);
-            e.Graphics.DrawRectangle(innerPen, 12, 12, w - 24, h - 24);
-            string text = $"*  {label}  -  Esc to stop";
-            int pillW = Math.Min(w - 32, text.Length * 7 + 28);
-            int pillX = Math.Max(16, (w - pillW) / 2);
-            using var brush = new SolidBrush(Color.FromArgb(220, 28, 28, 32));
-            e.Graphics.FillRectangle(brush, pillX, 18, pillW, 26);
-            TextRenderer.DrawText(e.Graphics, text, SystemFonts.DefaultFont, new Point(pillX + 12, 24), Color.WhiteSmoke);
-        };
+        using var form = new ClickThroughForm { Bounds = new Rectangle(x, y, w, h) };
+        form.Paint += (_, e) => DrawGlowBorder(e.Graphics, w, h, label, 0);
         var timer = new System.Windows.Forms.Timer { Interval = seconds * 1000 };
         timer.Tick += (_, _) => form.Close();
         form.Shown += (_, _) => timer.Start();
         Application.Run(form);
+        return 0;
+    }
+
+    private static int RunOverlayDaemon(string stateFile)
+    {
+        var screen = Screen.PrimaryScreen?.Bounds ?? new Rectangle(0, 0, 1920, 1080);
+        var cancelFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".my-pc-agent.cancel");
+
+        string label = "my-pc-agent";
+        string appName = "AI Working";
+        bool visible = false;
+        bool showCursor = false;
+        double curX = 0, curY = 0, targetX = 0, targetY = 0;
+        double ripple = 1.0, clickScale = 1.0, breathPhase = 0.0, highlightAlpha = 0.0;
+        Rectangle? highlightRect = null;
+        int lastClickSeq = 0;
+        long targetHwnd = 0;
+        DateTime lastStateMod = DateTime.MinValue;
+        DateTime lastCancelMod = DateTime.MinValue;
+        DateTime lastPreviewAt = DateTime.MinValue;
+        Bitmap? pipBitmap = null;
+        object pipLock = new();
+
+        using var overlay = new ClickThroughForm { Bounds = screen, Opacity = 0.0 };
+        using var pip = new ClickThroughForm
+        {
+            Bounds = new Rectangle(screen.Width - 314, screen.Height - 214, 290, 190),
+            Opacity = 0.0
+        };
+
+        overlay.Paint += (_, e) =>
+        {
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            DrawGlowBorder(e.Graphics, overlay.Width, overlay.Height, label, breathPhase);
+
+            if (highlightRect.HasValue && highlightAlpha > 0.02)
+            {
+                var r = highlightRect.Value;
+                using var hb = new SolidBrush(Color.FromArgb((int)(42 * highlightAlpha), 255, 255, 255));
+                using var hp = new Pen(Color.FromArgb((int)(230 * highlightAlpha), 255, 255, 255), 2f);
+                e.Graphics.FillRectangle(hb, r);
+                e.Graphics.DrawRectangle(hp, r);
+            }
+
+            if (showCursor)
+            {
+                float tx = (float)curX;
+                float ty = (float)curY;
+                if (ripple < 1.0)
+                {
+                    float rad = (float)(8 + ripple * 30);
+                    int ra = (int)((1.0 - ripple) * 215);
+                    using var rp = new Pen(Color.FromArgb(ra, 255, 255, 255), 2.5f);
+                    e.Graphics.DrawEllipse(rp, tx - rad, ty - rad, rad * 2, rad * 2);
+                }
+
+                float s = (float)clickScale;
+                var pts = new[]
+                {
+                    new PointF(tx, ty),
+                    new PointF(tx + 2 * s, ty + 22 * s),
+                    new PointF(tx + 8 * s, ty + 16 * s),
+                    new PointF(tx + 12.5f * s, ty + 24.5f * s),
+                    new PointF(tx + 16 * s, ty + 22.8f * s),
+                    new PointF(tx + 11.5f * s, ty + 14.5f * s),
+                    new PointF(tx + 19 * s, ty + 14.2f * s)
+                };
+                using var fill = new SolidBrush(Color.FromArgb(245, 22, 22, 26));
+                using var stroke = new Pen(Color.White, 1.8f);
+                e.Graphics.FillPolygon(fill, pts);
+                e.Graphics.DrawPolygon(stroke, pts);
+            }
+        };
+
+        pip.Paint += (_, e) =>
+        {
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using var bg = new SolidBrush(Color.FromArgb(238, 248, 248, 252));
+            using var border = new Pen(Color.White, 1.5f);
+            e.Graphics.FillRectangle(bg, 1, 1, pip.Width - 2, pip.Height - 2);
+            e.Graphics.DrawRectangle(border, 1, 1, pip.Width - 2, pip.Height - 2);
+
+            int dotAlpha = (int)((0.55 + 0.45 * Math.Sin(breathPhase * 1.5)) * 255);
+            using var dot = new SolidBrush(Color.FromArgb(dotAlpha, 40, 185, 108));
+            e.Graphics.FillEllipse(dot, 12, 11, 9, 9);
+
+            using var titleFont = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+            using var subFont = new Font("Segoe UI", 7.8f, FontStyle.Regular);
+            TextRenderer.DrawText(e.Graphics, appName.Length > 24 ? appName[..24] : appName, titleFont, new Point(26, 8), Color.FromArgb(24, 24, 30));
+            var st = label.Length > 18 ? label[..18] : label;
+            var sz = TextRenderer.MeasureText(st, subFont);
+            TextRenderer.DrawText(e.Graphics, st, subFont, new Point(pip.Width - sz.Width - 10, 9), Color.FromArgb(88, 88, 98));
+
+            var thumbRect = new Rectangle(8, 32, pip.Width - 16, pip.Height - 40);
+            using var dark = new SolidBrush(Color.FromArgb(230, 26, 26, 30));
+            e.Graphics.FillRectangle(dark, thumbRect);
+            lock (pipLock)
+            {
+                if (pipBitmap != null) e.Graphics.DrawImage(pipBitmap, thumbRect);
+            }
+        };
+
+        var timer = new System.Windows.Forms.Timer { Interval = 16 }; // ~60 FPS
+        timer.Tick += (_, _) =>
+        {
+            if (File.Exists(cancelFile))
+            {
+                var cm = File.GetLastWriteTimeUtc(cancelFile);
+                if (cm > lastCancelMod)
+                {
+                    lastCancelMod = cm;
+                    visible = false;
+                    overlay.Opacity = 0.0;
+                    pip.Opacity = 0.0;
+                }
+            }
+
+            if (File.Exists(stateFile))
+            {
+                var sm = File.GetLastWriteTimeUtc(stateFile);
+                if (sm > lastStateMod)
+                {
+                    lastStateMod = sm;
+                    try
+                    {
+                        using var doc = JsonDocument.Parse(File.ReadAllText(stateFile));
+                        var root = doc.RootElement;
+                        if (root.TryGetProperty("stop", out var stopEl) && stopEl.GetBoolean())
+                        {
+                            overlay.Close();
+                            pip.Close();
+                            return;
+                        }
+                        if (root.TryGetProperty("visible", out var vEl)) visible = vEl.GetBoolean();
+                        if (root.TryGetProperty("label", out var lEl)) label = lEl.GetString() ?? label;
+                        if (root.TryGetProperty("app_name", out var aEl) && !string.IsNullOrEmpty(aEl.GetString()))
+                            appName = aEl.GetString()!;
+                        if (root.TryGetProperty("window_id", out var wEl))
+                        {
+                            if (wEl.ValueKind == JsonValueKind.String && long.TryParse(wEl.GetString(), out var wid)) targetHwnd = wid;
+                            else if (wEl.ValueKind == JsonValueKind.Number) targetHwnd = wEl.GetInt64();
+                        }
+                        if (root.TryGetProperty("highlight_rect", out var hr) && hr.GetArrayLength() == 4)
+                        {
+                            highlightRect = new Rectangle(
+                                (int)hr[0].GetDouble(), (int)hr[1].GetDouble(),
+                                (int)hr[2].GetDouble(), (int)hr[3].GetDouble());
+                            highlightAlpha = 1.0;
+                        }
+                        if (root.TryGetProperty("cursor_x", out var cxEl) && root.TryGetProperty("cursor_y", out var cyEl))
+                        {
+                            targetX = cxEl.GetDouble();
+                            targetY = cyEl.GetDouble();
+                            if (!showCursor) { curX = targetX; curY = targetY; showCursor = true; }
+                        }
+                        if (root.TryGetProperty("click_seq", out var sqEl) && sqEl.GetInt32() > lastClickSeq)
+                        {
+                            lastClickSeq = sqEl.GetInt32();
+                            ripple = 0.0;
+                            clickScale = 0.84;
+                        }
+                    }
+                    catch { }
+                }
+            }
+
+            // No auto-hide: stays visible continuously until visible=false or Esc.
+            overlay.Opacity = visible ? 1.0 : 0.0;
+            pip.Opacity = (visible && targetHwnd > 0) ? 1.0 : 0.0;
+
+            if (visible)
+            {
+                breathPhase += 0.055;
+                if (showCursor)
+                {
+                    curX += (targetX - curX) * 0.24;
+                    curY += (targetY - curY) * 0.24;
+                }
+                if (ripple < 1.0) ripple = Math.Min(1.0, ripple + 0.042);
+                if (clickScale < 1.0) clickScale = Math.Min(1.0, clickScale + 0.03);
+                if (highlightAlpha > 0.0) highlightAlpha = Math.Max(0.0, highlightAlpha - 0.025);
+                overlay.Invalidate();
+
+                if (targetHwnd > 0 && (DateTime.UtcNow - lastPreviewAt).TotalMilliseconds > 550)
+                {
+                    lastPreviewAt = DateTime.UtcNow;
+                    long captureTarget = targetHwnd;
+                    _ = Task.Run(() =>
+                    {
+                        var bmp = CaptureWindowBitmap(new IntPtr(captureTarget));
+                        if (bmp != null)
+                        {
+                            lock (pipLock)
+                            {
+                                pipBitmap?.Dispose();
+                                pipBitmap = bmp;
+                            }
+                        }
+                    });
+                    pip.Invalidate();
+                }
+            }
+        };
+
+        overlay.Show();
+        pip.Show();
+        timer.Start();
+        Application.Run(overlay);
         return 0;
     }
 }

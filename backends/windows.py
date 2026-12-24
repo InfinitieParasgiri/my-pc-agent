@@ -40,9 +40,84 @@ class WindowsBackend(DesktopBackend):
         super().__init__()
         self._esc_thread: Optional[threading.Thread] = None
         self._esc_stop = threading.Event()
+        self._daemon_proc: Optional[subprocess.Popen] = None
+        self._daemon_lock = threading.Lock()
+        self._overlay_proc: Optional[subprocess.Popen] = None
+        self._overlay_state_file = Path(tempfile.gettempdir()) / "my_pc_agent_overlay.json"
+        self._overlay_state: dict = {
+            "visible": False,
+            "label": "my-pc-agent",
+            "click_seq": 0,
+        }
         self._last_hwnd: Optional[int] = None
 
+    def _ensure_daemon(self) -> Optional[subprocess.Popen]:
+        helper = _find_helper_bin()
+        if not helper:
+            return None
+        if self._daemon_proc and self._daemon_proc.poll() is None:
+            return self._daemon_proc
+        try:
+            self._daemon_proc = subprocess.Popen(
+                [str(helper), "daemon"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                bufsize=1,
+            )
+            return self._daemon_proc
+        except OSError:
+            return None
+
+    def _rpc(self, payload: dict):
+        with self._daemon_lock:
+            proc = self._ensure_daemon()
+            if proc and proc.stdin and proc.stdout:
+                try:
+                    proc.stdin.write(json.dumps(payload) + "\n")
+                    proc.stdin.flush()
+                    line = proc.stdout.readline()
+                    if line:
+                        return json.loads(line.strip())
+                except (OSError, json.JSONDecodeError):
+                    try:
+                        proc.terminate()
+                    except OSError:
+                        pass
+                    self._daemon_proc = None
+        return None
+
     def _run_helper(self, args: List[str], timeout: int = 12):
+        # Fast-path common commands through the persistent JSON-RPC daemon.
+        if args:
+            cmd = args[0]
+            if cmd == "list-windows":
+                res = self._rpc({"cmd": cmd})
+                if res is not None:
+                    return res
+            elif cmd == "focus-window" and len(args) >= 2:
+                res = self._rpc({"cmd": cmd, "window_id": args[1]})
+                if res is not None:
+                    return res
+            elif cmd == "ax-tree" and len(args) >= 2:
+                res = self._rpc({
+                    "cmd": cmd,
+                    "window_id": args[1],
+                    "max_depth": int(args[2]) if len(args) >= 3 else 5,
+                    "max_nodes": int(args[3]) if len(args) >= 4 else 120,
+                })
+                if res is not None:
+                    return res
+            elif cmd == "ax-press" and len(args) >= 3:
+                res = self._rpc({"cmd": cmd, "x": float(args[1]), "y": float(args[2])})
+                if res is not None:
+                    return res
+            elif cmd == "ax-set-value" and len(args) >= 4:
+                res = self._rpc({"cmd": cmd, "x": float(args[1]), "y": float(args[2]), "text": args[3]})
+                if res is not None:
+                    return res
+
         helper = _find_helper_bin()
         if not helper:
             return None
@@ -192,17 +267,22 @@ class WindowsBackend(DesktopBackend):
                 return "uia_set_value"
         return super().set_element_value(element, text)
 
-    def set_overlay(self, window_id: Optional[str] = None, label: str = "", visible: bool = True) -> bool:
-        helper = _find_helper_bin()
-        if not helper or not visible:
-            return False
-        win = self.find_window(window_id) if window_id else self.get_active_window()
-        if not win:
-            return False
-        x, y, w, h = win.bounds
+    def _write_overlay_state(self) -> None:
         try:
-            subprocess.Popen(
-                [str(helper), "overlay", str(x), str(y), str(w), str(h), label or "my-pc-agent", "3"],
+            self._overlay_state_file.write_text(json.dumps(self._overlay_state), encoding="utf-8")
+        except OSError:
+            pass
+
+    def _ensure_overlay_daemon(self) -> bool:
+        if self._overlay_proc and self._overlay_proc.poll() is None:
+            return True
+        helper = _find_helper_bin()
+        if not helper:
+            return False
+        self._write_overlay_state()
+        try:
+            self._overlay_proc = subprocess.Popen(
+                [str(helper), "overlay-daemon", str(self._overlay_state_file)],
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
@@ -210,6 +290,98 @@ class WindowsBackend(DesktopBackend):
             return True
         except OSError:
             return False
+
+    def set_overlay(self, window_id: Optional[str] = None, label: str = "", visible: bool = True) -> bool:
+        if not self._ensure_overlay_daemon():
+            return False
+        self._overlay_state["visible"] = bool(visible)
+        if label:
+            self._overlay_state["label"] = label
+        if visible:
+            win = self.find_window(window_id) if window_id else self.get_active_window()
+            if win:
+                x, y, w, h = win.bounds
+                self._overlay_state.update({
+                    "x": x,
+                    "y": y,
+                    "w": w,
+                    "h": h,
+                    "window_id": str(win.window_id),
+                    "app_name": win.app_name or win.title or "Working...",
+                })
+        else:
+            self._overlay_state.pop("window_id", None)
+        self._write_overlay_state()
+        return True
+
+    def show_agent_cursor(
+        self,
+        x: int,
+        y: int,
+        label: str = "",
+        is_click: bool = False,
+        highlight_bounds: Optional[Tuple[int, int, int, int]] = None,
+    ) -> None:
+        if not self._ensure_overlay_daemon():
+            return
+        self._overlay_state["visible"] = True
+        self._overlay_state["cursor_x"] = float(x)
+        self._overlay_state["cursor_y"] = float(y)
+        if label:
+            self._overlay_state["label"] = label
+        if highlight_bounds and highlight_bounds[2] > 0 and highlight_bounds[3] > 0:
+            self._overlay_state["highlight_rect"] = [float(v) for v in highlight_bounds]
+        else:
+            self._overlay_state.pop("highlight_rect", None)
+        if is_click:
+            self._overlay_state["click_seq"] = int(self._overlay_state.get("click_seq", 0)) + 1
+        self._write_overlay_state()
+
+    def update_overlay_label(self, label: str) -> None:
+        if not self._ensure_overlay_daemon():
+            return
+        self._overlay_state["visible"] = True
+        self._overlay_state["label"] = label
+        self._write_overlay_state()
+
+    def click(self, x: int, y: int, double: bool = False) -> None:
+        rx, ry = self.real_point(x, y)
+        self.show_agent_cursor(rx, ry, label="Clicking...", is_click=True)
+        res = self._rpc({"cmd": "click", "x": float(rx), "y": float(ry), "double": bool(double)})
+        if isinstance(res, dict) and res.get("ok"):
+            return
+        super().click(x, y, double=double)
+
+    def click_screen_point(self, x: int, y: int, double: bool = False) -> None:
+        self.show_agent_cursor(x, y, label="Clicking element...", is_click=True)
+        res = self._rpc({"cmd": "click", "x": float(x), "y": float(y), "double": bool(double)})
+        if isinstance(res, dict) and res.get("ok"):
+            return
+        super().click_screen_point(x, y, double=double)
+
+    def type_text(self, text: str) -> None:
+        res = self._rpc({"cmd": "type", "text": text})
+        if isinstance(res, dict) and res.get("ok"):
+            return
+        super().type_text(text)
+
+    def type_at(self, x: int, y: int, text: str) -> None:
+        rx, ry = self.real_point(x, y)
+        self.show_agent_cursor(rx, ry, label="Typing...", is_click=True)
+        click_res = self._rpc({"cmd": "click", "x": float(rx), "y": float(ry), "double": False})
+        if isinstance(click_res, dict) and click_res.get("ok"):
+            type_res = self._rpc({"cmd": "type", "text": text})
+            if isinstance(type_res, dict) and type_res.get("ok"):
+                return
+        super().type_at(x, y, text)
+
+    def scroll(self, x: int, y: int, notches: int) -> None:
+        rx, ry = self.real_point(x, y)
+        self.show_agent_cursor(rx, ry, label="Scrolling...", is_click=False)
+        res = self._rpc({"cmd": "scroll", "x": float(rx), "y": float(ry), "notches": int(notches)})
+        if isinstance(res, dict) and res.get("ok"):
+            return
+        super().scroll(x, y, notches)
 
     def start_esc_watcher(self, cancel_file: str) -> bool:
         if os.name != "nt":
@@ -234,6 +406,18 @@ class WindowsBackend(DesktopBackend):
 
     def stop_esc_watcher(self) -> None:
         self._esc_stop.set()
+        if self._daemon_proc and self._daemon_proc.poll() is None:
+            try:
+                self._daemon_proc.terminate()
+            except OSError:
+                pass
+            self._daemon_proc = None
+        if self._overlay_proc and self._overlay_proc.poll() is None:
+            try:
+                self._overlay_proc.terminate()
+            except OSError:
+                pass
+            self._overlay_proc = None
 
     def capabilities(self) -> dict:
         helper_bin = _find_helper_bin()
