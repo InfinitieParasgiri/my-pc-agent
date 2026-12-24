@@ -14,6 +14,27 @@ from .base import DesktopBackend, WindowInfo
 HELPER_DIR = Path(__file__).resolve().parent.parent / "helpers" / "macos"
 HELPER_SRC = HELPER_DIR / "MacHelper.swift"
 HELPER_BIN = HELPER_DIR / "my_pc_agent_macos"
+_SEARCH_DIRS = [
+    HELPER_DIR,
+    Path.home() / ".gemini" / "config" / "plugins" / "my-pc-agent" / "helpers" / "macos",
+    Path.home() / ".local" / "share" / "my-pc-agent" / "helpers" / "macos",
+]
+
+
+def _find_helper_bin() -> Optional[Path]:
+    for directory in _SEARCH_DIRS:
+        candidate = directory / "my_pc_agent_macos"
+        if candidate.exists() and os.access(candidate, os.X_OK):
+            return candidate
+    return None
+
+
+def _find_helper_src() -> Optional[Path]:
+    for directory in _SEARCH_DIRS:
+        candidate = directory / "MacHelper.swift"
+        if candidate.exists():
+            return candidate
+    return None
 
 
 class MacOSBackend(DesktopBackend):
@@ -26,16 +47,19 @@ class MacOSBackend(DesktopBackend):
         self._last_pid: Optional[int] = None
 
     def ensure_helper(self, auto_build: bool = True) -> Optional[Path]:
-        if HELPER_BIN.exists() and os.access(HELPER_BIN, os.X_OK):
-            return HELPER_BIN
-        if not auto_build or not HELPER_SRC.exists() or not shutil.which("swiftc"):
+        existing = _find_helper_bin()
+        if existing:
+            return existing
+        src = _find_helper_src()
+        if not auto_build or not src or not shutil.which("swiftc"):
             return None
+        out = src.parent / "my_pc_agent_macos"
         try:
             subprocess.run(
                 [
                     "swiftc",
                     "-O",
-                    str(HELPER_SRC),
+                    str(src),
                     "-framework",
                     "AppKit",
                     "-framework",
@@ -43,14 +67,14 @@ class MacOSBackend(DesktopBackend):
                     "-framework",
                     "CoreGraphics",
                     "-o",
-                    str(HELPER_BIN),
+                    str(out),
                 ],
                 check=True,
                 capture_output=True,
                 text=True,
                 timeout=90,
             )
-            return HELPER_BIN
+            return out
         except (OSError, subprocess.SubprocessError):
             return None
 
@@ -215,12 +239,14 @@ class MacOSBackend(DesktopBackend):
             self._esc_proc = None
 
     def capabilities(self) -> dict:
-        helper_ready = HELPER_BIN.exists() and os.access(HELPER_BIN, os.X_OK)
+        helper_bin = _find_helper_bin()
+        helper_ready = helper_bin is not None
         perms = self._run_helper(["permissions"]) if helper_ready else None
         return {
             "backend": self.name,
             "platform": "darwin",
             "helper_built": helper_ready,
+            "helper_path": str(helper_bin) if helper_bin else None,
             "swiftc_available": bool(shutil.which("swiftc")),
             "permissions": perms or {"accessibility": None, "screen_recording": None},
             "native_window_list": helper_ready,

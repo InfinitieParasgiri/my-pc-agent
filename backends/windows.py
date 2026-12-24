@@ -17,6 +17,18 @@ from .base import DesktopBackend, WindowInfo
 
 HELPER_DIR = Path(__file__).resolve().parent.parent / "helpers" / "windows"
 HELPER_BIN = HELPER_DIR / "WinCuaHelper.exe"
+_SEARCH_BINS = [
+    HELPER_BIN,
+    Path.home() / ".gemini" / "config" / "plugins" / "my-pc-agent" / "helpers" / "windows" / "WinCuaHelper.exe",
+    Path.home() / ".local" / "share" / "my-pc-agent" / "helpers" / "windows" / "WinCuaHelper.exe",
+]
+
+
+def _find_helper_bin() -> Optional[Path]:
+    for candidate in _SEARCH_BINS:
+        if candidate.exists():
+            return candidate
+    return None
 
 _VK_ESCAPE = 0x1B
 
@@ -31,11 +43,12 @@ class WindowsBackend(DesktopBackend):
         self._last_hwnd: Optional[int] = None
 
     def _run_helper(self, args: List[str], timeout: int = 12):
-        if not HELPER_BIN.exists():
+        helper = _find_helper_bin()
+        if not helper:
             return None
         try:
             res = subprocess.run(
-                [str(HELPER_BIN), *args],
+                [str(helper), *args],
                 capture_output=True,
                 text=True,
                 timeout=timeout,
@@ -120,7 +133,7 @@ class WindowsBackend(DesktopBackend):
         return bool(user32.SetForegroundWindow(hwnd))
 
     def capture_window_png(self, window_id: str) -> Tuple[bytes, str]:
-        if HELPER_BIN.exists() and str(window_id).isdigit():
+        if _find_helper_bin() and str(window_id).isdigit():
             with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
                 tmp_path = Path(tmp.name)
             try:
@@ -165,7 +178,7 @@ class WindowsBackend(DesktopBackend):
 
     def click_element(self, element: UiElement, double: bool = False) -> str:
         x, y = element.center
-        if not double and HELPER_BIN.exists():
+        if not double and _find_helper_bin():
             res = self._run_helper(["ax-press", str(x), str(y)])
             if isinstance(res, dict) and res.get("ok"):
                 return "uia_invoke"
@@ -173,14 +186,15 @@ class WindowsBackend(DesktopBackend):
 
     def set_element_value(self, element: UiElement, text: str) -> str:
         x, y = element.center
-        if HELPER_BIN.exists():
+        if _find_helper_bin():
             res = self._run_helper(["ax-set-value", str(x), str(y), text])
             if isinstance(res, dict) and res.get("ok"):
                 return "uia_set_value"
         return super().set_element_value(element, text)
 
     def set_overlay(self, window_id: Optional[str] = None, label: str = "", visible: bool = True) -> bool:
-        if not HELPER_BIN.exists() or not visible:
+        helper = _find_helper_bin()
+        if not helper or not visible:
             return False
         win = self.find_window(window_id) if window_id else self.get_active_window()
         if not win:
@@ -188,7 +202,7 @@ class WindowsBackend(DesktopBackend):
         x, y, w, h = win.bounds
         try:
             subprocess.Popen(
-                [str(HELPER_BIN), "overlay", str(x), str(y), str(w), str(h), label or "my-pc-agent", "3"],
+                [str(helper), "overlay", str(x), str(y), str(w), str(h), label or "my-pc-agent", "3"],
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
@@ -222,11 +236,13 @@ class WindowsBackend(DesktopBackend):
         self._esc_stop.set()
 
     def capabilities(self) -> dict:
-        helper_ready = HELPER_BIN.exists()
+        helper_bin = _find_helper_bin()
+        helper_ready = helper_bin is not None
         return {
             "backend": self.name,
             "platform": "win32",
             "helper_built": helper_ready,
+            "helper_path": str(helper_bin) if helper_bin else None,
             "dotnet_available": bool(shutil.which("dotnet")),
             "native_window_list": helper_ready or os.name == "nt",
             "native_window_capture": helper_ready,

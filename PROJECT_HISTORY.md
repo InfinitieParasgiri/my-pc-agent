@@ -30,3 +30,9 @@
 - **Pending tasks:**
   - Commit & push the updated `mcp_config.json` and `plugin.json` to GitHub.
   - Install `uv` (`uvx`) so the MCP server launches cleanly, and grant macOS Accessibility + Screen Recording permissions.
+
+## 2026-12-24 — Fix Helper Discovery for uvx Installs
+- **Root cause:** When launched via `uvx --from git+...`, `site-packages` does not contain `helpers/macos/my_pc_agent_macos`, so `capabilities` reported `helper_built: false` and `list_windows` returned empty.
+- **Fix:** Updated `backends/macos.py` and `backends/windows.py` to also search `~/.gemini/config/plugins/my-pc-agent/helpers/...` and `~/.local/share/my-pc-agent/helpers/...`.
+- **Files modified:** `backends/macos.py`, `backends/windows.py`, `PROJECT_HISTORY.md`.
+- **Pending tasks:** Commit & push to GitHub and restart Antigravity so `uvx` picks up the updated commit (and ensure `~/.gemini/config/plugins/my-pc-agent/mcp_config.json` uses the latest version).
