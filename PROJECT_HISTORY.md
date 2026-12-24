@@ -23,3 +23,10 @@
   - Grant macOS **Accessibility** and **Screen Recording** permissions to test `get_ui_tree`, `click_element`, and `capture_window` live.
   - Build/verify `helpers/windows/WinCuaHelper.exe` on a Windows 10/11 machine and test Linux backend on X11/Wayland.
   - Update `YOUR_USERNAME` in `mcp_config.json` when publishing/installing via GitHub, or install locally.
+
+## 2026-12-24 — Global Plugin Installation
+- **Feature:** Updated `mcp_config.json` and `plugin.json` with GitHub repo `https://github.com/InfinitieParasgiri/my-pc-agent`, and installed the plugin globally into `~/.gemini/config/plugins/my-pc-agent/`.
+- **Files modified:** `mcp_config.json`, `plugin.json`, `PROJECT_HISTORY.md`.
+- **Pending tasks:**
+  - Commit & push the updated `mcp_config.json` and `plugin.json` to GitHub.
+  - Install `uv` (`uvx`) so the MCP server launches cleanly, and grant macOS Accessibility + Screen Recording permissions.

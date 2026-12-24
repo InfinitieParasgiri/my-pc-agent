@@ -1,5 +1,7 @@
 {
   "name": "my-pc-agent",
+  "displayName": "My PC Agent",
   "version": "0.2.0",
-  "description": "Cross-platform Computer Use MCP plugin (macOS, Windows, Linux) with native accessibility trees, occluded window capture, safety gates, Esc kill-switch, overlay, and batched actions."
+  "description": "Cross-platform Computer Use MCP plugin (macOS, Windows, Linux) with native accessibility trees, occluded window capture, safety gates, Esc kill-switch, overlay, and batched actions.",
+  "repository": "https://github.com/InfinitieParasgiri/my-pc-agent"
 }
