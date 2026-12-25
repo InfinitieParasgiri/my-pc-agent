@@ -230,3 +230,13 @@
 - **Root cause:** Under `uvx`, `sys.executable` points to an isolated venv without `SpeechRecognition`/`pyaudio`, so `voice_trigger.py` exited immediately (`<defunct>`).
 - **Fix:** Added `_find_voice_python()` in `my_pc_agent.py` to locate the Python interpreter with `speech_recognition` + `pyaudio` installed, and check `poll()` after `0.6s` to report real errors instead of silently returning `running: true`.
 - **Verification:** `py_compile` passed; `unittest` **25/25 passed**; synced to global plugin.
+
+## 2026-12-25 — Fix `voice_trigger.py` Input Coordinates & Add `~/voice-trigger.log`
+- **Root cause (from user screenshot):** `voice_trigger.py` DID hear speech and DID click Antigravity, but `y + h - 85` clicked slightly below the `"Ask anything..."` text line, leaving `"Clicking element..."` visible with nothing typed.
+- **Fix:** Adjusted click target to `x + 0.52*w, y + h - 108`, added `0.22s` focus delay, wrapped `type_text`/`press_keys` errors into `~/voice-trigger.log`, and updated overlay label to `Voice sent: ...`.
+- **Verification:** `py_compile` passed; synced to global plugin and restarted listener cleanly.
+
+## 2026-12-25 — Voice Trigger Fuzzy Wake Aliases & 30s Follow-Up Window
+- **Root cause (from `~/voice-trigger.log`):** Google Speech heard `"Hey Sky"` as `"hairstyle"`/`"a sky"`/`"best car"` and `"Slack"` as `"snake"`, and follow-up phrases lacked the wake phrase.
+- **Fix:** Added fuzzy wake aliases (including `"sky"`) and a **30-second follow-up conversation window** in `voice_trigger.py` so users don't need to repeat `"Hey Sky"` between back-to-back commands.
+- **Verification:** `py_compile` passed; `unittest` **25/25 passed**; synced & restarted live.

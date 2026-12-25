@@ -48,11 +48,24 @@ def _copy_to_clipboard(text: str) -> None:
                 continue
 
 
+VOICE_LOG = Path.home() / "voice-trigger.log"
+
+
+def _vlog(msg: str) -> None:
+    line = f"[{time.strftime('%H:%M:%S')}] {msg}"
+    print(line, flush=True)
+    try:
+        with open(VOICE_LOG, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except OSError:
+        pass
+
+
 def _focus_antigravity(backend):
     for win in backend.list_windows():
         if "antigravity" in (win.app_name or "").lower() or "antigravity" in (win.bundle_id or "").lower():
             backend.focus_window(win.window_id)
-            time.sleep(0.22)
+            time.sleep(0.25)
             return win
     return None
 
@@ -60,19 +73,28 @@ def _focus_antigravity(backend):
 def _send_to_antigravity(text: str, backend) -> None:
     win = _focus_antigravity(backend)
     if win:
-        # Click inside Antigravity's chat input box (bottom-center of window) so cursor is always focused.
+        # Click dead-center inside Antigravity's "Ask anything..." input line.
         x, y, w, h = win.bounds
-        chat_x = int(x + w * 0.55)
-        chat_y = int(y + h - 85)
+        chat_x = int(x + w * 0.52)
+        chat_y = int(y + h - 108)
         try:
             backend.click_screen_point(chat_x, chat_y, double=False)
-            time.sleep(0.18)
-        except Exception:
-            pass
-    # Type directly via native CGEvent/SendInput (no flaky Cmd+V / stray 'v')
-    backend.type_text(text)
-    time.sleep(0.15)
-    backend.press_keys(["enter"])
+            time.sleep(0.22)
+        except Exception as exc:
+            _vlog(f"Click warning: {exc}")
+    try:
+        backend.type_text(text)
+    except Exception as exc:
+        _vlog(f"type_text error: {exc}")
+    time.sleep(0.18)
+    try:
+        backend.press_keys(["enter"])
+    except Exception as exc:
+        _vlog(f"enter error: {exc}")
+    try:
+        backend.update_overlay_label(f"Voice sent: {text[:26]}")
+    except Exception:
+        pass
 
 
 def _hide_overlay() -> None:
@@ -87,17 +109,38 @@ def _hide_overlay() -> None:
         pass
 
 
+_DEFAULT_WAKE_ALIASES = (
+    "hey sky",
+    "hey skydive",
+    "hey skai",
+    "hay sky",
+    "a sky",
+    "hi sky",
+    "ok sky",
+    "hairstyle",
+    "hey style",
+    "hey guy",
+    "sky",
+)
+
+FOLLOWUP_WINDOW_SECONDS = 30.0
+
+
 def strip_wake_phrase(text: str, wake: str) -> Optional[str]:
-    """Return command after wake phrase, or None if wake phrase wasn't spoken."""
+    """Return command after wake phrase (with fuzzy aliases for 'hey sky'), or None."""
     raw = (text or "").strip()
     if not wake:
         return raw or None
     low = raw.lower()
     w = wake.strip().lower()
-    if w in low:
-        idx = low.index(w) + len(w)
-        cmd = raw[idx:].lstrip(" ,.:;!?")
-        return cmd or None
+    candidates = [w]
+    if w == "hey sky":
+        candidates.extend(a for a in _DEFAULT_WAKE_ALIASES if a != w)
+    for phrase in candidates:
+        if phrase in low:
+            idx = low.index(phrase) + len(phrase)
+            cmd = raw[idx:].lstrip(" ,.:;!?")
+            return cmd or None
     return None
 
 
@@ -126,41 +169,49 @@ def main() -> None:
     recognizer.dynamic_energy_threshold = True
 
     with sr.Microphone() as source:
-        print("Calibrating earbud mic (1s)...", flush=True)
+        _vlog("Calibrating earbud mic (1s)...")
         recognizer.adjust_for_ambient_noise(source, duration=1.0)
-        mode_msg = "any phrase" if not wake else f"wake phrase '{wake}'"
-        print(f"Listening on earbuds ({mode_msg}). Press Ctrl+C to quit.", flush=True)
+        mode_msg = "any phrase" if not wake else f"wake phrase '{wake}' (+{int(FOLLOWUP_WINDOW_SECONDS)}s follow-up window)"
+        _vlog(f"Listening on earbuds ({mode_msg}). Press Ctrl+C to quit.")
+        last_sent_at = 0.0
         while True:
             try:
                 audio = recognizer.listen(source, timeout=None, phrase_time_limit=20)
                 text = recognizer.recognize_google(audio)
-                print(f"[Heard] {text}", flush=True)
+                _vlog(f"[Heard] {text}")
             except sr.UnknownValueError:
                 continue
             except sr.RequestError as exc:
-                print(f"[Speech error] {exc}", flush=True)
+                _vlog(f"[Speech error] {exc}")
                 time.sleep(1.0)
                 continue
             except KeyboardInterrupt:
-                print("\nStopped voice trigger.")
+                _vlog("Stopped voice trigger.")
                 break
 
             cmd = strip_wake_phrase(text, wake)
             if not cmd:
-                continue
+                # Follow-up window: no need to repeat "Hey Sky" for 30s after last command!
+                if wake and (time.time() - last_sent_at) <= FOLLOWUP_WINDOW_SECONDS:
+                    cmd = text.strip()
+                else:
+                    continue
 
             low = cmd.lower().strip(" .!")
             if low in {"close overlay", "close", "hide overlay"}:
                 _hide_overlay()
-                print("[Action] Closed overlay.", flush=True)
+                last_sent_at = 0.0
+                _vlog("[Action] Closed overlay.")
                 continue
             if low in {"stop agent", "stop", "cancel"}:
                 CANCEL_FILE.write_text(f"{time.time()}:Voice stop\n", encoding="utf-8")
                 _hide_overlay()
-                print("[Action] Triggered kill-switch.", flush=True)
+                last_sent_at = 0.0
+                _vlog("[Action] Triggered kill-switch.")
                 continue
 
-            print(f"[Sending to Antigravity] {cmd}", flush=True)
+            last_sent_at = time.time()
+            _vlog(f"[Sending to Antigravity] {cmd}")
             _send_to_antigravity(cmd, backend)
 
 
