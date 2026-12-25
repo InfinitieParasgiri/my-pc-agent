@@ -18,9 +18,9 @@ from .base import DesktopBackend, WindowInfo
 HELPER_DIR = Path(__file__).resolve().parent.parent / "helpers" / "windows"
 HELPER_BIN = HELPER_DIR / "WinCuaHelper.exe"
 _SEARCH_DIRS = [
+    Path.home() / ".local" / "share" / "my-pc-agent" / "helpers" / "windows",
     HELPER_DIR,
     Path.home() / ".gemini" / "config" / "plugins" / "my-pc-agent" / "helpers" / "windows",
-    Path.home() / ".local" / "share" / "my-pc-agent" / "helpers" / "windows",
 ]
 
 _CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0

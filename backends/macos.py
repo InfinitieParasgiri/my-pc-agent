@@ -16,9 +16,9 @@ HELPER_DIR = Path(__file__).resolve().parent.parent / "helpers" / "macos"
 HELPER_SRC = HELPER_DIR / "MacHelper.swift"
 HELPER_BIN = HELPER_DIR / "my_pc_agent_macos"
 _SEARCH_DIRS = [
+    Path.home() / ".local" / "share" / "my-pc-agent" / "helpers" / "macos",
     HELPER_DIR,
     Path.home() / ".gemini" / "config" / "plugins" / "my-pc-agent" / "helpers" / "macos",
-    Path.home() / ".local" / "share" / "my-pc-agent" / "helpers" / "macos",
 ]
 
 

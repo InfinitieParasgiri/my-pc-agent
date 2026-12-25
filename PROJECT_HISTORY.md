@@ -146,3 +146,7 @@
 ## 2026-12-25 — Fix Missing `using System.IO;` in `WinCuaHelper.cs`
 - **Root cause:** GitHub Actions `build-windows` failed with `CS0103` (`Path` / `File` not found) because `System.IO` wasn't imported explicitly in `WinCuaHelper.cs`.
 - **Fix:** Added `using System.IO;` to `helpers/windows/WinCuaHelper.cs`.
+
+## 2026-12-25 — Prioritize Auto-Updated Helper Path in `_SEARCH_DIRS`
+- **Root cause:** Auto-updater downloaded the latest native binary to `~/.local/share/my-pc-agent/helpers/<os>/`, but that path was listed last in `_SEARCH_DIRS` — so an older local binary in `~/.gemini/config/plugins/...` could still win.
+- **Fix:** Moved `~/.local/share/my-pc-agent/helpers/<os>/` to index 0 in both `backends/windows.py` and `backends/macos.py`.
