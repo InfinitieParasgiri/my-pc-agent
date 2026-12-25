@@ -648,12 +648,34 @@ def guide_walkthrough(steps: List[Dict[str, Any]], delay: float = 2.0):
 _voice_proc = None
 
 
+def _find_voice_python() -> str:
+    import shutil
+    import subprocess
+    import sys
+
+    candidates = [sys.executable]
+    for path in (shutil.which("python3"), "/usr/bin/python3", "/opt/homebrew/bin/python3", shutil.which("python")):
+        if path and path not in candidates:
+            candidates.append(path)
+    for py in candidates:
+        try:
+            chk = subprocess.run(
+                [py, "-c", "import speech_recognition, pyaudio"],
+                capture_output=True,
+                timeout=3,
+            )
+            if chk.returncode == 0:
+                return py
+        except Exception:
+            continue
+    return sys.executable
+
+
 @mcp.tool()
 def start_voice_trigger(wake: str = "hey sky", no_wake: bool = False):
     """Start hands-free earbud listening in the background (auto-types into Antigravity)."""
     global _voice_proc
     import subprocess
-    import sys
     from pathlib import Path
 
     if _voice_proc and _voice_proc.poll() is None:
@@ -661,7 +683,8 @@ def start_voice_trigger(wake: str = "hey sky", no_wake: bool = False):
     script = Path(__file__).resolve().parent / "voice_trigger.py"
     if not script.exists():
         raise FileNotFoundError("voice_trigger.py not found")
-    args = [sys.executable, str(script)]
+    py_exe = _find_voice_python()
+    args = [py_exe, str(script)]
     if no_wake:
         args.append("--no-wake")
     else:
@@ -670,10 +693,15 @@ def start_voice_trigger(wake: str = "hey sky", no_wake: bool = False):
         args,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
     )
-    logger.info("Started voice_trigger.py (pid=%s, wake=%r)", _voice_proc.pid, "" if no_wake else wake)
-    return {"running": True, "pid": _voice_proc.pid, "wake": "" if no_wake else wake}
+    time.sleep(0.6)
+    if _voice_proc.poll() is not None:
+        err = (_voice_proc.stderr.read() if _voice_proc.stderr else "").strip()
+        raise RuntimeError(f"Voice trigger exited immediately ({py_exe}): {err or 'missing SpeechRecognition/pyaudio'}")
+    logger.info("Started voice_trigger.py (pid=%s, py=%s, wake=%r)", _voice_proc.pid, py_exe, "" if no_wake else wake)
+    return {"running": True, "pid": _voice_proc.pid, "python": py_exe, "wake": "" if no_wake else wake}
 
 
 @mcp.tool()

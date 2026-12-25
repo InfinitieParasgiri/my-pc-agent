@@ -225,3 +225,8 @@
 - **Fix:** Replaced flaky `osascript` `Cmd+V` paste in `voice_trigger.py` with native `CGEvent`/`SendInput` `backend.type_text(text)` + `Enter`.
 - **Feature:** Added `start_voice_trigger(wake="hey sky", no_wake=False)` and `stop_voice_trigger()` MCP tools in `my_pc_agent.py` so users can toggle hands-free earbud listening straight from Antigravity with zero Terminal needed.
 - **Verification:** `py_compile` passed; `unittest` **25/25 passed**; synced to global plugin.
+
+## 2026-12-25 — Fix `start_voice_trigger` Finding System Python & Health Check
+- **Root cause:** Under `uvx`, `sys.executable` points to an isolated venv without `SpeechRecognition`/`pyaudio`, so `voice_trigger.py` exited immediately (`<defunct>`).
+- **Fix:** Added `_find_voice_python()` in `my_pc_agent.py` to locate the Python interpreter with `speech_recognition` + `pyaudio` installed, and check `poll()` after `0.6s` to report real errors instead of silently returning `running: true`.
+- **Verification:** `py_compile` passed; `unittest` **25/25 passed**; synced to global plugin.
