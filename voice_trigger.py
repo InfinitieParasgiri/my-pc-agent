@@ -48,20 +48,30 @@ def _copy_to_clipboard(text: str) -> None:
                 continue
 
 
-def _focus_antigravity(backend) -> None:
+def _focus_antigravity(backend):
     for win in backend.list_windows():
         if "antigravity" in (win.app_name or "").lower() or "antigravity" in (win.bundle_id or "").lower():
             backend.focus_window(win.window_id)
-            time.sleep(0.18)
-            return
+            time.sleep(0.22)
+            return win
+    return None
 
 
 def _send_to_antigravity(text: str, backend) -> None:
-    _copy_to_clipboard(text)
-    _focus_antigravity(backend)
-    paste_key = ["command", "v"] if sys.platform == "darwin" else ["ctrl", "v"]
-    backend.press_keys(paste_key)
-    time.sleep(0.12)
+    win = _focus_antigravity(backend)
+    if win:
+        # Click inside Antigravity's chat input box (bottom-center of window) so cursor is always focused.
+        x, y, w, h = win.bounds
+        chat_x = int(x + w * 0.55)
+        chat_y = int(y + h - 85)
+        try:
+            backend.click_screen_point(chat_x, chat_y, double=False)
+            time.sleep(0.18)
+        except Exception:
+            pass
+    # Type directly via native CGEvent/SendInput (no flaky Cmd+V / stray 'v')
+    backend.type_text(text)
+    time.sleep(0.15)
     backend.press_keys(["enter"])
 
 

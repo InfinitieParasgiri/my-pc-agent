@@ -215,3 +215,13 @@
 - **Files added:** `voice_trigger.py`.
 - **Files modified:** `my_pc_agent.py`, `pyproject.toml`, `tests/test_skydive_live.py`, `PROJECT_HISTORY.md`.
 - **Verification:** `py_compile` passed; `unittest` **25/25 passed**; synced to global plugin.
+
+## 2026-12-25 — Fix `voice_trigger.py` Chat Box Focus & macOS Electron Paste
+- **Root cause:** Focusing Antigravity window didn't focus the chat input box, and `pyautogui.hotkey('command', 'v')` could miss paste in Electron.
+- **Fix:** Updated `_send_to_antigravity()` in `voice_trigger.py` to click the bottom-center chat box (`x + 0.55*w, y + h - 85`) before pasting, and use native `osascript` `System Events` `Cmd+V` + `Return` on macOS.
+- **Verification:** `py_compile` passed; `unittest` **25/25 passed**; synced to global plugin.
+
+## 2026-12-25 — Zero-Terminal Voice Trigger MCP Tools & Native Type Fix
+- **Fix:** Replaced flaky `osascript` `Cmd+V` paste in `voice_trigger.py` with native `CGEvent`/`SendInput` `backend.type_text(text)` + `Enter`.
+- **Feature:** Added `start_voice_trigger(wake="hey sky", no_wake=False)` and `stop_voice_trigger()` MCP tools in `my_pc_agent.py` so users can toggle hands-free earbud listening straight from Antigravity with zero Terminal needed.
+- **Verification:** `py_compile` passed; `unittest` **25/25 passed**; synced to global plugin.

@@ -642,6 +642,53 @@ def guide_walkthrough(steps: List[Dict[str, Any]], delay: float = 2.0):
 
 
 # ---------------------------------------------------------------------------
+# Optional hands-free earbud voice trigger (no Terminal needed)
+# ---------------------------------------------------------------------------
+
+_voice_proc = None
+
+
+@mcp.tool()
+def start_voice_trigger(wake: str = "hey sky", no_wake: bool = False):
+    """Start hands-free earbud listening in the background (auto-types into Antigravity)."""
+    global _voice_proc
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    if _voice_proc and _voice_proc.poll() is None:
+        return {"running": True, "already_running": True}
+    script = Path(__file__).resolve().parent / "voice_trigger.py"
+    if not script.exists():
+        raise FileNotFoundError("voice_trigger.py not found")
+    args = [sys.executable, str(script)]
+    if no_wake:
+        args.append("--no-wake")
+    else:
+        args.extend(["--wake", wake])
+    _voice_proc = subprocess.Popen(
+        args,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    logger.info("Started voice_trigger.py (pid=%s, wake=%r)", _voice_proc.pid, "" if no_wake else wake)
+    return {"running": True, "pid": _voice_proc.pid, "wake": "" if no_wake else wake}
+
+
+@mcp.tool()
+def stop_voice_trigger():
+    """Stop the background hands-free earbud listener."""
+    global _voice_proc
+    if _voice_proc and _voice_proc.poll() is None:
+        _voice_proc.terminate()
+        _voice_proc = None
+        logger.info("Stopped voice_trigger.py")
+        return {"running": False, "stopped": True}
+    return {"running": False, "stopped": False}
+
+
+# ---------------------------------------------------------------------------
 # Overlay, kill-switch, and diagnostics
 # ---------------------------------------------------------------------------
 
