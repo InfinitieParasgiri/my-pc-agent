@@ -117,3 +117,7 @@
 - **Fix:** Wired `_show_browser_overlay()` into `browser_open`, `browser_goto`, `browser_click`, `browser_fill`, `browser_scroll`, and auto-hide into `browser_close()` so the **4-edge white gradient glow + live bottom-right mini PiP card** stay visible automatically whenever `browser_*` runs (and default `--window-size=1440,900` for desktop layout).
 - **Files modified:** `browser_cdp.py`, `my_pc_agent.py`, `PROJECT_HISTORY.md`.
 - **Verification:** `py_compile` passed; `unittest` 18/18 passed; synced to global plugin.
+
+## 2026-12-25 — Pin Mini PiP Preview to Exact CDP Browser PID
+- **Fix:** Updated `_show_browser_overlay()` in `my_pc_agent.py` to match the launched CDP browser's exact `browser._proc.pid` first so the mini PiP card always previews the AI's browser window instead of the user's personal Brave window.
+- **Files modified:** `my_pc_agent.py`, `PROJECT_HISTORY.md`.

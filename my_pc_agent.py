@@ -376,17 +376,19 @@ def run_steps(steps: List[Dict[str, Any]], stop_on_error: bool = True, return_di
 # ---------------------------------------------------------------------------
 
 def _show_browser_overlay(label: str) -> None:
-    """Keep the 4-edge white gradient glow + mini PiP card active during browser_* work."""
+    """Keep the 4-edge white gradient glow + mini PiP card synced to the exact CDP browser window."""
     try:
+        cdp_pid = browser._proc.pid if getattr(browser, "_proc", None) else None
         win_id = None
+        fallback_id = None
         for w in backend.list_windows():
-            title_l = (w.title or "").lower()
-            app_l = (w.app_name or "").lower()
-            if any(b in app_l for b in ("brave", "chrome", "edge", "chromium")):
+            if cdp_pid and w.pid == cdp_pid:
                 win_id = w.window_id
-                if "news" in title_l or not w.is_active:
-                    break
-        backend.set_overlay(window_id=win_id, label=label, visible=True)
+                break
+            app_l = (w.app_name or "").lower()
+            if fallback_id is None and any(b in app_l for b in ("brave", "chrome", "edge", "chromium")):
+                fallback_id = w.window_id
+        backend.set_overlay(window_id=win_id or fallback_id, label=label, visible=True)
     except Exception:
         pass
 
