@@ -15,6 +15,7 @@ from mcp.server.fastmcp import FastMCP, Image
 
 from ax_diff import AxStateTracker
 from backends import get_backend
+from browser_cdp import BrowserCdpEngine, format_snapshot
 from safety import (
     ActionCancelled,
     CANCEL_FILE,
@@ -30,6 +31,7 @@ policy = SafetyPolicy.load()
 canceller = CancellationController(CANCEL_FILE)
 ax_tracker = AxStateTracker()
 backend = get_backend()
+browser = BrowserCdpEngine()
 
 
 def _png_image(data: bytes) -> Image:
@@ -370,6 +372,104 @@ def run_steps(steps: List[Dict[str, Any]], stop_on_error: bool = True, return_di
 
 
 # ---------------------------------------------------------------------------
+# Dual-mode CDP Browser Engine (single-tab, background, DOM refs, console/network)
+# ---------------------------------------------------------------------------
+
+@mcp.tool()
+def browser_open(url: Optional[str] = None, headless: bool = False):
+    """Connect to (or launch) a Chromium browser over CDP in one dedicated tab."""
+    canceller.check()
+    info = browser.ensure_connected(headless=headless)
+    if url:
+        return browser.goto(url)
+    return info
+
+
+@mcp.tool()
+def browser_tabs():
+    """List open tabs in the CDP browser session."""
+    canceller.check()
+    return browser.list_tabs()
+
+
+@mcp.tool()
+def browser_goto(url: str, wait_ms: int = 1200):
+    """Navigate inside the SAME single tab in the background (no focus steal)."""
+    canceller.check()
+    result = browser.goto(url, wait_ms=wait_ms)
+    logger.info("browser_goto %s (console_errs=%d, net_errs=%d)", url, result["console_errors"], result["network_errors"])
+    return result
+
+
+@mcp.tool()
+def browser_snapshot(max_items: int = 80):
+    """Read visible interactive DOM elements with clickable [b1], [b2] refs."""
+    canceller.check()
+    return format_snapshot(browser.snapshot(max_items=max_items))
+
+
+@mcp.tool()
+def browser_click(ref: str):
+    """Click a DOM element ref (e.g. 'b3') in the background without moving the mouse."""
+    canceller.check()
+    result = browser.click_ref(ref)
+    logger.info("browser_click %s -> %s", ref, result.get("url"))
+    return result
+
+
+@mcp.tool()
+def browser_fill(ref: str, text: str, submit: bool = False, sensitive: bool = False):
+    """Fill an input/textarea ref (React/Vue-safe) in the background; optionally submit."""
+    canceller.check()
+    result = browser.fill_ref(ref, text, submit=submit)
+    logger.info("browser_fill %s (%s)", ref, "sensitive" if sensitive else f"{len(text)} chars")
+    return result
+
+
+@mcp.tool()
+def browser_scroll(direction: str = "down", pixels: int = 650):
+    """Scroll inside the active CDP browser tab in the background."""
+    canceller.check()
+    return browser.scroll(direction=direction, pixels=pixels)
+
+
+@mcp.tool()
+def browser_eval(js: str):
+    """Run targeted JavaScript in the active CDP browser tab and return its JSON value."""
+    canceller.check()
+    return browser.eval_js(js)
+
+
+@mcp.tool()
+def browser_console(errors_only: bool = False):
+    """Return captured browser console logs and uncaught JavaScript exceptions."""
+    canceller.check()
+    return browser.get_console(errors_only=errors_only)
+
+
+@mcp.tool()
+def browser_network(errors_only: bool = True):
+    """Return captured HTTP 4xx/5xx and failed network requests from the current page."""
+    canceller.check()
+    return browser.get_network(errors_only=errors_only)
+
+
+@mcp.tool()
+def browser_screenshot():
+    """Capture a crisp PNG screenshot of the CDP tab (works even behind other windows)."""
+    canceller.check()
+    return _png_image(browser.screenshot_png())
+
+
+@mcp.tool()
+def browser_close():
+    """Close the CDP browser session cleanly."""
+    browser.close()
+    logger.info("Closed CDP browser session")
+    return {"closed": True}
+
+
+# ---------------------------------------------------------------------------
 # Overlay, kill-switch, and diagnostics
 # ---------------------------------------------------------------------------
 
@@ -421,6 +521,10 @@ def main():
     try:
         mcp.run()
     finally:
+        try:
+            browser.close()
+        except Exception:
+            pass
         try:
             backend.stop_esc_watcher()
         except Exception:

@@ -97,3 +97,18 @@
   - Added `CREATE_NO_WINDOW` to all Windows helper spawns and `ensure_helper()` auto-build in `backends/windows.py`.
 - **Files modified:** `helpers/windows/WinCuaHelper.cs`, `backends/windows.py`, `PROJECT_HISTORY.md`.
 - **Verification:** `py_compile` passed; `unittest` 12/12 passed; synced to global plugin.
+
+## 2026-12-25 — Dual-Mode Pure-Python CDP Browser Engine (`browser_cdp.py`)
+- **Feature:** Added a zero-dependency pure-Python Chrome DevTools Protocol (CDP) WebSocket browser engine so `my-pc-agent` operates web pages like Antigravity's built-in browser, Claude, and Codex:
+  - Dedicated single-tab background navigation (`browser_open`, `browser_tabs`, `browser_goto`) — no new tab spam, no focus stealing, no mouse hijack.
+  - Structured DOM element snapshots with clickable `[b1]..[bN]` refs (`browser_snapshot`, `browser_click`, `browser_fill` React/Vue-safe value setter, `browser_scroll`, `browser_eval`).
+  - Automatic JS console error & HTTP 4xx/5xx network tracking (`browser_console`, `browser_network`).
+  - Background PNG capture via `Page.captureScreenshot` (`browser_screenshot`) and clean shutdown (`browser_close`).
+  - Cross-platform Chromium/Brave/Edge discovery (macOS, Windows, Linux) using `CREATE_NO_WINDOW` on Windows.
+- **Files added:** `browser_cdp.py`, `tests/test_browser_cdp.py`.
+- **Files modified:** `my_pc_agent.py`, `pyproject.toml`, `PROJECT_HISTORY.md`.
+- **Verification:**
+  - `python3 -m py_compile` passed on all modules.
+  - `python3 -m unittest discover -s tests -v`: **18/18 passed** (including RFC-6455 framing tests).
+  - Live-verified headless CDP against `https://newsunitedmedia.com/`: connected, extracted **61 real DOM refs**, reported `0` console errors / `0` network errors, and captured a `78052`-byte PNG completely in the background.
+  - Synced to `~/.gemini/config/plugins/my-pc-agent/`.

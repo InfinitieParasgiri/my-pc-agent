@@ -12,5 +12,5 @@ dependencies = ["mcp>=1.10,<2", "pyautogui", "pillow"]
 my-pc-agent = "my_pc_agent:main"
 
 [tool.setuptools]
-py-modules = ["my_pc_agent", "safety", "ax_diff"]
+py-modules = ["my_pc_agent", "safety", "ax_diff", "browser_cdp"]
 packages = ["backends"]
