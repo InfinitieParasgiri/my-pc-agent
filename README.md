@@ -1,41 +1,31 @@
-# my-pc-agent
+# my-pc-agent (v0.3.0)
 
-Cross-platform Antigravity **Computer Use** plugin (macOS, Windows, Linux) with native OS accessibility trees, per-window capture, token-efficient UI diffs, safety guardrails, global **Esc** kill-switch, click-through overlay, and batched actions.
+Cross-platform dual-mode Antigravity **Computer Use** plugin for **macOS, Windows, and Linux** — combining a **zero-dependency CDP Browser Engine** (for websites) and **native OS helpers** (for desktop apps).
 
-**Warning:** the agent can control your desktop. Keep approval prompts on, remember screenshots go to the AI model, and press **Esc** (or push the mouse into a screen corner) to stop immediately.
+**Warning:** the agent can control your desktop and browser. Keep approval prompts on when unsure, remember screenshots go to the AI model, and **double-tap `Esc`** (or push the mouse into a screen corner) to stop immediately.
 
 ## Features
+- **CDP Browser Engine (15 `browser_*` tools, zero extra packages):**
+  - Single-tab visible control with full `1440×900` desktop layout, white 4-edge glow & live mini PiP card
+  - DOM refs (`[b1]`, `[b2]`, ...): `browser_open`, `browser_tabs`, `browser_goto`, `browser_snapshot`, `browser_click`, `browser_fill` *(React/Vue-safe)*, `browser_select`, `browser_hover`, `browser_wait_for`, `browser_scroll`, `browser_eval`
+  - Built-in QA & API inspection: `browser_console`, `browser_network(errors_only=False, url_contains="/api/")`, `browser_screenshot`, `browser_close`
+- **Native Desktop Engine (macOS & Windows 1:1 parity + Linux):**
+  - Fast persistent JSON-RPC daemon (~2ms warm calls) + native `CGEvent` / `SendInput` input
+  - Windows & Accessibility: `list_windows`, `focus_window`, `capture_window` *(occluded)*, `get_ui_tree` *(diffed `[e1]` refs)*, `click_element`, `set_element_value`, `run_steps`
+  - Visual indicator: smooth **4-edge white gradient glow** + frosted status pill + **60 FPS custom AI arrow** + **floating mini PiP preview card**
+  - Safety & Kill-Switch: blocks password managers, sensitive titles & dangerous hotkeys; **double-tap `Esc`** instantly stops actions and hides the overlay (never conflicts with single `Esc` in VS Code!)
 - **Backward-compatible pixel tools:** `screenshot`, `zoom`, `open_app`, `click`, `type_at`, `press_keys`, `press_at`, `scroll`, `wait`
-- **Native windows:** `list_windows`, `focus_window`, `capture_window` (captures occluded windows on macOS & Windows)
-- **Accessibility + Diffing:** `get_ui_tree` (returns compact `[e1]` refs + diffs), `click_element`, `set_element_value`
-- **Batched runner:** `run_steps` (multi-step sequences with safety & kill-switch checks between every step)
-- **Safety & Kill-Switch:** blocks password managers, sensitive window titles, and dangerous hotkeys; global **Esc** cancel watcher + `cancel_actions` / `reset_cancel` / `safety_status`
-- **Visual indicator:** `set_overlay` (click-through border on macOS/Windows)
 
-## Platform Setup
+## Zero-Manual-Build Setup
+Native helpers (`WinCuaHelper.exe` for Windows x64, universal `my_pc_agent_macos` for macOS) are built automatically by **GitHub Actions** and published to `helpers-latest`.
+- `my-pc-agent` checks for updates **once every 24h** (0ms on normal restarts) and downloads **only** when a newer build exists — **no `.NET 8 SDK`, no `build.ps1`, no `swiftc` needed**.
 
-### macOS (13+)
-- Permissions: **Accessibility** and **Screen Recording** for your agent/terminal app.
-- Build native Swift helper (optional but recommended for AX tree, overlay, and Esc watcher):
-  ```bash
-  bash helpers/macos/build.sh
-  ```
-
-### Windows (10 / 11 x64)
-- Works immediately with `pyautogui` + Win32 `ctypes` window listing & Esc watcher.
-- Build native .NET 8 UI Automation helper (optional for AX tree, `PrintWindow` occluded capture, overlay):
-  ```powershell
-  .\helpers\windows\build.ps1
-  ```
-
-### Linux (X11 / Wayland)
-- See [helpers/linux/README.md](helpers/linux/README.md) for optional packages (`wmctrl`, `xdotool`, `imagemagick`, `grim`, `gir1.2-atspi-2.0`).
-
-## Install in Antigravity
+### Install in Antigravity
 ```bash
-agy plugin install https://github.com/YOUR_USERNAME/my-pc-agent
+agy plugin install https://github.com/InfinitieParasgiri/my-pc-agent
 ```
-Or point `mcp_config.json` to your local folder for testing.
+- **macOS (one-time):** Enable **Accessibility / Device Control** and **Screen Recording** for Antigravity in **System Settings → Privacy & Security**.
+- **Linux (optional packages):** See [helpers/linux/README.md](helpers/linux/README.md).
 
 ## Custom Safety Policy (Optional)
 Create `~/.my-pc-agent-policy.json`:
@@ -48,4 +38,4 @@ Create `~/.my-pc-agent-policy.json`:
 }
 ```
 
-Actions are logged in `~/my-pc-agent.log`. Use `sensitive=True` on `type_at` / `set_element_value` to avoid logging character counts/details.
+Actions are logged in `~/my-pc-agent.log`. Use `sensitive=True` on `type_at`, `set_element_value`, or `browser_fill` to avoid logging details.

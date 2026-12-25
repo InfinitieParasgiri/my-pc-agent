@@ -4,6 +4,7 @@ Caches the last version check for 24 hours so normal restarts stay instant (0ms 
 """
 import json
 import os
+import logging
 import shutil
 import stat
 import subprocess
@@ -12,6 +13,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Optional
+
+logger = logging.getLogger("my_pc_agent")
 
 RELEASE_BASE_URL = "https://github.com/InfinitieParasgiri/my-pc-agent/releases/download/helpers-latest"
 LOCAL_HELPERS_ROOT = Path.home() / ".local" / "share" / "my-pc-agent" / "helpers"
@@ -41,28 +44,33 @@ def _write_cache(os_dir: str, data: dict) -> None:
         pass
 
 
-def _fetch_json(url: str, timeout: float = 4.0) -> Optional[dict]:
+def _fetch_json(url: str, timeout: float = 6.0) -> Optional[dict]:
     req = urllib.request.Request(url, headers={"User-Agent": "my-pc-agent-updater"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.loads(r.read().decode("utf-8", "ignore"))
-    except Exception:
+    except Exception as exc:
+        logger.warning("Helper update check failed (%s): %s", url, exc)
         return None
 
 
-def _download_file(url: str, dest: Path, timeout: float = 25.0) -> bool:
+def _download_file(url: str, dest: Path, timeout: float = 90.0) -> bool:
     req = urllib.request.Request(url, headers={"User-Agent": "my-pc-agent-updater"})
     tmp = dest.with_suffix(dest.suffix + ".tmp")
     try:
         dest.parent.mkdir(parents=True, exist_ok=True)
+        logger.info("Downloading native helper from %s", url)
         with urllib.request.urlopen(req, timeout=timeout) as r, open(tmp, "wb") as f:
             shutil.copyfileobj(r, f)
         if tmp.stat().st_size < 1024:
+            logger.warning("Downloaded helper too small (%d bytes), discarding", tmp.stat().st_size)
             tmp.unlink(missing_ok=True)
             return False
         os.replace(tmp, dest)
+        logger.info("Installed native helper to %s (%d bytes)", dest, dest.stat().st_size)
         return True
-    except Exception:
+    except Exception as exc:
+        logger.warning("Helper download failed (%s): %s", url, exc)
         try:
             tmp.unlink(missing_ok=True)
         except OSError:
@@ -134,7 +142,7 @@ def ensure_latest_helper(
     meta = _fetch_json(f"{RELEASE_BASE_URL}/release-meta.json")
     now = time.time()
     if not meta or not meta.get("sha"):
-        _write_cache(os_dir, {**cache, "checked_at": now})
+        # Do not cache failed checks so the next restart retries immediately.
         return active_existing
 
     remote_sha = str(meta["sha"])
@@ -149,5 +157,5 @@ def ensure_latest_helper(
         _write_cache(os_dir, {"checked_at": now, "installed_sha": remote_sha})
         return target_path
 
-    _write_cache(os_dir, {**cache, "checked_at": now})
+    # Do not cache failed downloads so the next restart retries automatically.
     return active_existing

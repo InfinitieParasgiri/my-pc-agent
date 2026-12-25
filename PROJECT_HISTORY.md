@@ -150,3 +150,33 @@
 ## 2026-12-25 — Prioritize Auto-Updated Helper Path in `_SEARCH_DIRS`
 - **Root cause:** Auto-updater downloaded the latest native binary to `~/.local/share/my-pc-agent/helpers/<os>/`, but that path was listed last in `_SEARCH_DIRS` — so an older local binary in `~/.gemini/config/plugins/...` could still win.
 - **Fix:** Moved `~/.local/share/my-pc-agent/helpers/<os>/` to index 0 in both `backends/windows.py` and `backends/macos.py`.
+
+## 2026-12-25 — v0.3.0 Polish: Double-Esc Kill-Switch, Full Network Logging, Browser Helpers, Docs
+- **Kill-switch:** Switched macOS (`MacHelper.swift`) and Windows (`backends/windows.py`) to **double-tap `Esc`** (within `450ms`, ignoring key repeat) so single `Esc` in VS Code never accidentally cancels actions.
+- **Browser CDP Engine (`browser_cdp.py` & `my_pc_agent.py`):**
+  - Added full HTTP request/response tracking (`method`, `url`, `status`, `post_data`, `mime_type`, skipping static assets) via `Network.requestWillBeSent` + `browser_network(errors_only=False, url_contains="/api/")`.
+  - Added `browser_select(ref, value)`, `browser_hover(ref)`, and `browser_wait_for(text, selector, timeout)`.
+- **Auto-updater:** Confirmed `helper_updater.py` already checks `release-meta.json` (`installed_sha == remote_sha`) with a 24h cache so it **never** re-downloads on every restart. Skipped SHA-256 check per user choice.
+- **Docs & Versioning:** Bumped `plugin.json` and `pyproject.toml` to `0.3.0`; updated `README.md` with full v0.3.0 CDP, native helper, and auto-updater docs.
+- **Verification:** Recompiled & ad-hoc signed `my_pc_agent_macos` (0 warnings); `py_compile` passed; `unittest` **21/21 passed**; synced to global plugin.
+
+## 2026-12-25 — Fix Auto-Updater Startup Trigger, Timeout & Failure Caching
+- **Root causes found auditing Windows auto-update:**
+  1. `my_pc_agent.py main()` never called `backend.ensure_helper(auto_build=True)` on startup, so Windows never downloaded `WinCuaHelper.exe` until `set_overlay`/`click` ran.
+  2. `_download_file` had a `25s` timeout — too short for the self-contained Windows `.exe` (~150MB+ with WPF+WinForms).
+  3. Failed update checks/downloads still stamped `checked_at = now`, blocking retries for 24 hours.
+  4. Zero logging on updater failures made Windows debugging blind.
+- **Fixes:**
+  - Start `backend.ensure_helper(auto_build=True)` in a non-blocking daemon thread in `my_pc_agent.py main()`.
+  - Raised `_download_file` timeout to `90s` (`_fetch_json` to `6s`), stopped caching failed checks/downloads, and added logging to `~/my-pc-agent.log` in `backends/helper_updater.py`.
+- **Files modified:** `backends/helper_updater.py`, `my_pc_agent.py`, `PROJECT_HISTORY.md`.
+- **Verification:** `py_compile` passed; `unittest` **21/21 passed**; checked live GitHub Release asset URLs.
+
+## 2026-12-25 — Deep Windows Performance, DPI, Layered-Window & Compression Fixes
+- **Root causes fixed:**
+  1. `WinCuaHelper.cs` ran `GetHbitmap()` + `UpdateLayeredWindow()` on a full-screen 8MB bitmap at 60 FPS **even when hidden** (~480MB/s CPU copy). Switched to `33ms` (~30 FPS) when visible, dirty-flag redraw for PiP, and **0% CPU** (renders transparent frame once) when hidden.
+  2. Removed invalid `overlay.Opacity = 0.0` / `pip.Opacity = 0.0` mixed with `UpdateLayeredWindow` (now clears cleanly via `RenderOverlayFrame()` / `RenderPipFrame()` with `masterAlpha = 0`).
+  3. Added `Application.SetHighDpiMode(HighDpiMode.PerMonitorV2)` so coordinates, border edges, cursor arrow, and PiP match 100% on Windows `125%`/`150%`/`200%` display scaling.
+  4. Added `-p:EnableCompressionInSingleFile=true` in `.github/workflows/build-helpers.yml` to shrink `WinCuaHelper.exe` download size dramatically.
+- **Files modified:** `helpers/windows/WinCuaHelper.cs`, `.github/workflows/build-helpers.yml`, `PROJECT_HISTORY.md`.
+- **Verification:** `py_compile` passed; `unittest` **21/21 passed**; synced to global plugin.

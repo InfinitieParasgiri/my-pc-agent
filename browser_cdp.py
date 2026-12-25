@@ -377,25 +377,68 @@ class BrowserCdpEngine:
             exc = (details.get("exception") or {}).get("description", "")
             with self._lock:
                 self._console_logs.append({"level": "error", "text": f"{text}: {exc}"[:300]})
-        elif method == "Network.responseReceived":
-            resp = params.get("response") or {}
-            status = int(resp.get("status", 0))
-            if status >= 400:
+        elif method == "Network.requestWillBeSent":
+            req = params.get("request") or {}
+            req_id = str(params.get("requestId", ""))
+            url = str(req.get("url", ""))
+            if not url.startswith("data:") and not any(
+                url.lower().split("?")[0].endswith(ext)
+                for ext in (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".woff", ".woff2", ".css", ".ico")
+            ):
                 with self._lock:
                     self._network_events.append({
-                        "url": str(resp.get("url", ""))[:200],
-                        "status": status,
-                        "status_text": str(resp.get("statusText", "")),
+                        "request_id": req_id,
+                        "method": str(req.get("method", "GET")),
+                        "url": url[:260],
+                        "type": str(params.get("type", "")),
+                        "post_data": str(req.get("postData", ""))[:300] if req.get("postData") else "",
+                        "status": None,
+                        "status_text": "",
                     })
-                    if len(self._network_events) > 200:
-                        self._network_events = self._network_events[-200:]
-        elif method == "Network.loadingFailed":
+                    if len(self._network_events) > 300:
+                        self._network_events = self._network_events[-300:]
+        elif method == "Network.responseReceived":
+            resp = params.get("response") or {}
+            req_id = str(params.get("requestId", ""))
+            status = int(resp.get("status", 0))
+            status_text = str(resp.get("statusText", ""))
             with self._lock:
-                self._network_events.append({
-                    "url": str(params.get("type", "")),
-                    "status": 0,
-                    "status_text": str(params.get("errorText", "loadingFailed")),
-                })
+                matched = False
+                for ev in reversed(self._network_events):
+                    if ev.get("request_id") == req_id:
+                        ev["status"] = status
+                        ev["status_text"] = status_text
+                        ev["mime_type"] = str(resp.get("mimeType", ""))
+                        matched = True
+                        break
+                if not matched and status >= 400:
+                    self._network_events.append({
+                        "request_id": req_id,
+                        "method": "GET",
+                        "url": str(resp.get("url", ""))[:260],
+                        "status": status,
+                        "status_text": status_text,
+                    })
+                    if len(self._network_events) > 300:
+                        self._network_events = self._network_events[-300:]
+        elif method == "Network.loadingFailed":
+            req_id = str(params.get("requestId", ""))
+            with self._lock:
+                matched = False
+                for ev in reversed(self._network_events):
+                    if ev.get("request_id") == req_id:
+                        ev["status"] = 0
+                        ev["status_text"] = str(params.get("errorText", "loadingFailed"))
+                        matched = True
+                        break
+                if not matched:
+                    self._network_events.append({
+                        "request_id": req_id,
+                        "method": "GET",
+                        "url": str(params.get("type", "")),
+                        "status": 0,
+                        "status_text": str(params.get("errorText", "loadingFailed")),
+                    })
 
     def ensure_connected(self, headless: bool = False) -> dict:
         if self._ws and not self._ws._closed:
@@ -545,6 +588,64 @@ class BrowserCdpEngine:
             time.sleep(0.4)
         return {"filled": ref, "submitted": submit}
 
+    def select_ref(self, ref: str, value: str) -> dict:
+        safe_ref = json.dumps(str(ref))
+        safe_val = json.dumps(str(value))
+        result = self.eval_js(
+            f"""(() => {{
+              const el = (window.__mpcRefs || {{}})[{safe_ref}];
+              if (!el) return {{ok: false, error: 'Ref not found. Call browser_snapshot() first.'}};
+              el.scrollIntoView({{block: 'center', behavior: 'instant'}});
+              if (el.tagName !== 'SELECT') return {{ok: false, error: 'Element is not a <select> dropdown.'}};
+              const target = {safe_val}.toLowerCase();
+              const opt = Array.from(el.options).find(o => o.value.toLowerCase() === target || o.text.trim().toLowerCase() === target);
+              if (!opt) return {{ok: false, error: 'Option not found in select.'}};
+              el.value = opt.value;
+              el.dispatchEvent(new Event('input', {{bubbles: true}}));
+              el.dispatchEvent(new Event('change', {{bubbles: true}}));
+              return {{ok: true, value: opt.value, text: opt.text.trim()}};
+            }})()"""
+        )
+        if not result or not result.get("ok"):
+            raise ValueError((result or {}).get("error", f"Could not select {value!r} on {ref}"))
+        return result
+
+    def hover_ref(self, ref: str) -> dict:
+        safe_ref = json.dumps(str(ref))
+        result = self.eval_js(
+            f"""(() => {{
+              const el = (window.__mpcRefs || {{}})[{safe_ref}];
+              if (!el) return {{ok: false, error: 'Ref not found. Call browser_snapshot() first.'}};
+              el.scrollIntoView({{block: 'center', behavior: 'instant'}});
+              for (const ev of ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove']) {{
+                el.dispatchEvent(new MouseEvent(ev, {{bubbles: true, cancelable: true}}));
+              }}
+              return {{ok: true, tag: el.tagName.toLowerCase(), label: (el.innerText || el.getAttribute('aria-label') || '').trim().slice(0, 60)}};
+            }})()"""
+        )
+        if not result or not result.get("ok"):
+            raise ValueError((result or {}).get("error", f"Could not hover {ref}"))
+        return result
+
+    def wait_for(self, text: Optional[str] = None, selector: Optional[str] = None, timeout: float = 10.0) -> dict:
+        if not text and not selector:
+            raise ValueError("Provide text or selector to wait for")
+        deadline = time.time() + max(0.5, min(float(timeout), 30.0))
+        safe_text = json.dumps(str(text)) if text else "null"
+        safe_sel = json.dumps(str(selector)) if selector else "null"
+        while time.time() < deadline:
+            matched = self.eval_js(
+                f"""(() => {{
+                  if ({safe_sel} && document.querySelector({safe_sel})) return 'selector';
+                  if ({safe_text} && document.body && document.body.innerText.includes({safe_text})) return 'text';
+                  return null;
+                }})()"""
+            )
+            if matched:
+                return {"ok": True, "matched": matched, "text": text, "selector": selector}
+            time.sleep(0.2)
+        raise TimeoutError(f"Timed out waiting for text={text!r} selector={selector!r}")
+
     def scroll(self, direction: str = "down", pixels: int = 650) -> dict:
         dy = abs(int(pixels)) if direction.lower() != "up" else -abs(int(pixels))
         pos = self.eval_js(f"(() => {{ window.scrollBy(0, {dy}); return {{scrollY: Math.round(window.scrollY), scrollHeight: document.documentElement.scrollHeight}}; }})()")
@@ -557,11 +658,17 @@ class BrowserCdpEngine:
             return [l for l in logs if l.get("level") in {"error", "warning"}]
         return logs
 
-    def get_network(self, errors_only: bool = True) -> List[dict]:
+    def get_network(self, errors_only: bool = True, url_contains: str = "") -> List[dict]:
         with self._lock:
             events = list(self._network_events)
+        if url_contains:
+            needle = url_contains.lower()
+            events = [e for e in events if needle in str(e.get("url", "")).lower()]
         if errors_only:
-            return [e for e in events if int(e.get("status", 0)) == 0 or int(e.get("status", 0)) >= 400]
+            return [
+                e for e in events
+                if e.get("status") is not None and (int(e.get("status", 0)) == 0 or int(e.get("status", 0)) >= 400)
+            ]
         return events
 
     def screenshot_png(self) -> bytes:

@@ -20,11 +20,12 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"
-      - name: Publish WinCuaHelper.exe (self-contained single file)
+      - name: Publish WinCuaHelper.exe (self-contained compressed single file)
         run: >
           dotnet publish helpers/windows/WinCuaHelper.csproj
           -c Release -r win-x64 --self-contained true
           -p:PublishSingleFile=true
+          -p:EnableCompressionInSingleFile=true
           -p:IncludeNativeLibrariesForSelfExtract=true
           -o dist/windows
       - uses: actions/upload-artifact@v4

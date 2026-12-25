@@ -478,13 +478,22 @@ class WindowsBackend(DesktopBackend):
 
         def _watch():
             user32 = ctypes.windll.user32
+            last_tap = 0.0
+            was_down = False
             while not self._esc_stop.is_set():
-                if user32.GetAsyncKeyState(_VK_ESCAPE) & 0x8000:
-                    try:
-                        Path(cancel_file).write_text(f"{time.time()}:Esc key pressed\n", encoding="utf-8")
-                    except OSError:
-                        pass
-                time.sleep(0.05)
+                is_down = bool(user32.GetAsyncKeyState(_VK_ESCAPE) & 0x8000)
+                if is_down and not was_down:
+                    now = time.time()
+                    if now - last_tap <= 0.45:
+                        last_tap = 0.0
+                        try:
+                            Path(cancel_file).write_text(f"{now}:Double-Esc pressed\n", encoding="utf-8")
+                        except OSError:
+                            pass
+                    else:
+                        last_tap = now
+                was_down = is_down
+                time.sleep(0.03)
 
         self._esc_thread = threading.Thread(target=_watch, daemon=True)
         self._esc_thread.start()

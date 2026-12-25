@@ -739,17 +739,26 @@ func cmdOverlayDaemon(stateFile: String) {
     app.run()
 }
 
+private var lastEscTapTime: TimeInterval = 0
+
 func cmdWatchEsc(cancelFile: String) {
     let mask = CGEventMask(1 << CGEventType.keyDown.rawValue)
     let cancelURL = URL(fileURLWithPath: cancelFile)
     let callback: CGEventTapCallBack = { _, type, event, refcon in
         if type == .keyDown {
             let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
-            if keyCode == 53 { // Escape key
-                if let ptr = refcon {
-                    let url = Unmanaged<NSURL>.fromOpaque(ptr).takeUnretainedValue() as URL
-                    let msg = "\(Date().timeIntervalSince1970):Esc key pressed\n"
-                    try? msg.write(to: url, atomically: true, encoding: .utf8)
+            let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat)
+            if keyCode == 53 && isRepeat == 0 { // Escape key (ignore held key repeat)
+                let now = Date().timeIntervalSince1970
+                if now - lastEscTapTime <= 0.45 {
+                    lastEscTapTime = 0
+                    if let ptr = refcon {
+                        let url = Unmanaged<NSURL>.fromOpaque(ptr).takeUnretainedValue() as URL
+                        let msg = "\(now):Double-Esc pressed\n"
+                        try? msg.write(to: url, atomically: true, encoding: .utf8)
+                    }
+                } else {
+                    lastEscTapTime = now
                 }
             }
         }

@@ -101,6 +101,7 @@ internal static class Program
             WriteJson(new { error = "missing_command" });
             return 1;
         }
+        try { Application.SetHighDpiMode(HighDpiMode.PerMonitorV2); } catch { }
 
         return args[0] switch
         {
@@ -618,6 +619,7 @@ internal static class Program
         string label = "my-pc-agent";
         string appName = "AI Working";
         bool visible = false;
+        bool wasVisible = false;
         bool showCursor = false;
         double curX = 0, curY = 0, targetX = 0, targetY = 0;
         double ripple = 1.0, clickScale = 1.0, breathPhase = 0.0, highlightAlpha = 0.0;
@@ -628,6 +630,8 @@ internal static class Program
         DateTime lastCancelMod = DateTime.MinValue;
         DateTime lastPreviewAt = DateTime.MinValue;
         Bitmap? pipBitmap = null;
+        bool pipDirty = false;
+        int pipTick = 0;
         object pipLock = new();
 
         using var overlay = new ClickThroughForm { Bounds = screen };
@@ -737,7 +741,7 @@ internal static class Program
             pip.RenderBitmap(pipCanvas, 255);
         }
 
-        var timer = new System.Windows.Forms.Timer { Interval = 16 }; // ~60 FPS
+        var timer = new System.Windows.Forms.Timer { Interval = 33 }; // ~30 FPS (smooth + low CPU)
         timer.Tick += (_, _) =>
         {
             if (File.Exists(cancelFile))
@@ -747,8 +751,6 @@ internal static class Program
                 {
                     lastCancelMod = cm;
                     visible = false;
-                    overlay.Opacity = 0.0;
-                    pip.Opacity = 0.0;
                 }
             }
 
@@ -764,18 +766,25 @@ internal static class Program
                         var root = doc.RootElement;
                         if (root.TryGetProperty("stop", out var stopEl) && stopEl.GetBoolean())
                         {
+                            visible = false;
+                            RenderOverlayFrame();
+                            RenderPipFrame();
                             overlay.Close();
                             pip.Close();
                             return;
                         }
                         if (root.TryGetProperty("visible", out var vEl)) visible = vEl.GetBoolean();
-                        if (root.TryGetProperty("label", out var lEl)) label = lEl.GetString() ?? label;
+                        if (root.TryGetProperty("label", out var lEl)) { label = lEl.GetString() ?? label; pipDirty = true; }
                         if (root.TryGetProperty("app_name", out var aEl) && !string.IsNullOrEmpty(aEl.GetString()))
+                        {
                             appName = aEl.GetString()!;
+                            pipDirty = true;
+                        }
                         if (root.TryGetProperty("window_id", out var wEl))
                         {
                             if (wEl.ValueKind == JsonValueKind.String && long.TryParse(wEl.GetString(), out var wid)) targetHwnd = wid;
                             else if (wEl.ValueKind == JsonValueKind.Number) targetHwnd = wEl.GetInt64();
+                            pipDirty = true;
                         }
                         if (root.TryGetProperty("highlight_rect", out var hr) && hr.GetArrayLength() == 4)
                         {
@@ -801,18 +810,19 @@ internal static class Program
                 }
             }
 
-            // No auto-hide: stays visible continuously until visible=false or Esc.
+            // No auto-hide: stays visible continuously until visible=false or double-Esc.
             if (visible)
             {
-                breathPhase += 0.055;
+                wasVisible = true;
+                breathPhase += 0.11;
                 if (showCursor)
                 {
-                    curX += (targetX - curX) * 0.24;
-                    curY += (targetY - curY) * 0.24;
+                    curX += (targetX - curX) * 0.34;
+                    curY += (targetY - curY) * 0.34;
                 }
-                if (ripple < 1.0) ripple = Math.Min(1.0, ripple + 0.042);
-                if (clickScale < 1.0) clickScale = Math.Min(1.0, clickScale + 0.03);
-                if (highlightAlpha > 0.0) highlightAlpha = Math.Max(0.0, highlightAlpha - 0.025);
+                if (ripple < 1.0) ripple = Math.Min(1.0, ripple + 0.085);
+                if (clickScale < 1.0) clickScale = Math.Min(1.0, clickScale + 0.06);
+                if (highlightAlpha > 0.0) highlightAlpha = Math.Max(0.0, highlightAlpha - 0.05);
                 RenderOverlayFrame();
 
                 if (targetHwnd > 0 && (DateTime.UtcNow - lastPreviewAt).TotalMilliseconds > 550)
@@ -829,13 +839,21 @@ internal static class Program
                                 pipBitmap?.Dispose();
                                 pipBitmap = bmp;
                             }
+                            pipDirty = true;
                         }
                     });
                 }
-                RenderPipFrame();
+                pipTick++;
+                if (pipDirty || pipTick % 4 == 0)
+                {
+                    pipDirty = false;
+                    RenderPipFrame();
+                }
             }
-            else
+            else if (wasVisible)
             {
+                // Clear both layered windows ONCE when hiding — 0% CPU while idle.
+                wasVisible = false;
                 RenderOverlayFrame();
                 RenderPipFrame();
             }

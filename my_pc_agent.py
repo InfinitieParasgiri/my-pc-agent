@@ -8,6 +8,7 @@ Features:
 - Click-through visual focus overlay (set_overlay)
 - Safety guardrails (blocked apps/titles/hotkeys) + Esc kill-switch + audit log
 """
+import threading
 import time
 from typing import Any, Dict, List, Optional
 
@@ -455,6 +456,33 @@ def browser_fill(ref: str, text: str, submit: bool = False, sensitive: bool = Fa
 
 
 @mcp.tool()
+def browser_select(ref: str, value: str):
+    """Select an option by value or visible label in a <select> dropdown ref."""
+    canceller.check()
+    _show_browser_overlay(f"Browser · Selecting {value[:18]}")
+    result = browser.select_ref(ref, value)
+    logger.info("browser_select %s -> %s", ref, value)
+    return result
+
+
+@mcp.tool()
+def browser_hover(ref: str):
+    """Hover over a DOM element ref (for dropdown menus, tooltips, etc.)."""
+    canceller.check()
+    _show_browser_overlay(f"Browser · Hovering {ref}")
+    result = browser.hover_ref(ref)
+    logger.info("browser_hover %s", ref)
+    return result
+
+
+@mcp.tool()
+def browser_wait_for(text: Optional[str] = None, selector: Optional[str] = None, timeout: float = 10.0):
+    """Wait only until the given text or CSS selector appears on the page."""
+    canceller.check()
+    return browser.wait_for(text=text, selector=selector, timeout=timeout)
+
+
+@mcp.tool()
 def browser_scroll(direction: str = "down", pixels: int = 650):
     """Scroll inside the active CDP browser tab."""
     canceller.check()
@@ -477,10 +505,10 @@ def browser_console(errors_only: bool = False):
 
 
 @mcp.tool()
-def browser_network(errors_only: bool = True):
-    """Return captured HTTP 4xx/5xx and failed network requests from the current page."""
+def browser_network(errors_only: bool = True, url_contains: str = ""):
+    """Return captured HTTP requests (method, URL, status, POST body). Set errors_only=False for all APIs."""
     canceller.check()
-    return browser.get_network(errors_only=errors_only)
+    return browser.get_network(errors_only=errors_only, url_contains=url_contains)
 
 
 @mcp.tool()
@@ -547,6 +575,14 @@ def capabilities():
 
 
 def main():
+    def _bg_update_helper():
+        try:
+            if hasattr(backend, "ensure_helper"):
+                backend.ensure_helper(auto_build=True)
+        except Exception as exc:
+            logger.warning("Background helper check failed: %s", exc)
+
+    threading.Thread(target=_bg_update_helper, daemon=True).start()
     try:
         backend.start_esc_watcher(str(CANCEL_FILE))
     except Exception:
