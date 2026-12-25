@@ -121,3 +121,24 @@
 ## 2026-12-25 — Pin Mini PiP Preview to Exact CDP Browser PID
 - **Fix:** Updated `_show_browser_overlay()` in `my_pc_agent.py` to match the launched CDP browser's exact `browser._proc.pid` first so the mini PiP card always previews the AI's browser window instead of the user's personal Brave window.
 - **Files modified:** `my_pc_agent.py`, `PROJECT_HISTORY.md`.
+
+## 2026-12-25 — Fix Windows Magenta Fringe (Rebuild + GDI+ Text Alpha) & Stuck Overlay Cleanup
+- **Root cause (from user screenshot):**
+  1. Bright pink/magenta border & cursor outline proved the Windows PC was still running the old `TransparencyKey = Color.Magenta` build of `WinCuaHelper.exe`.
+  2. `TextRenderer.DrawText` (GDI) zeroes out alpha on `Format32bppPArgb` bitmaps, which would hide text under `UpdateLayeredWindow`.
+  3. `backends/windows.py` lacked stale overlay PID cleanup and `stop: true` signal on shutdown, leaving the overlay open after tasks finished.
+- **Fixes:**
+  - Replaced `TextRenderer.DrawText` with GDI+ `g.DrawString` (`AntiAliasGridFit`) + rounded pill/card paths in `WinCuaHelper.cs`.
+  - Added `my_pc_agent_overlay.pid` tracking, `_kill_stale_overlay()`, auto-rebuild when `WinCuaHelper.cs` is newer than `.exe`, and `stop: true` shutdown cleanup in `backends/windows.py`.
+  - Updated `helpers/windows/build.ps1` to stop any running `WinCuaHelper` before `dotnet publish`.
+- **Files modified:** `helpers/windows/WinCuaHelper.cs`, `helpers/windows/build.ps1`, `backends/windows.py`, `PROJECT_HISTORY.md`.
+- **Verification:** `py_compile` passed; `unittest` 18/18 passed; synced to global plugin.
+
+## 2026-12-25 — Zero-Manual-Build CI & Cached Auto-Updater
+- **Feature:** Eliminated manual native builds for new Windows & macOS users with zero runtime speed or feature impact:
+  - Added `.github/workflows/build-helpers.yml` to automatically compile self-contained `WinCuaHelper.exe` (Windows x64 — no .NET SDK required) and universal ad-hoc signed `my_pc_agent_macos` (macOS arm64 + x86_64) on every push to `helpers/**` or manual dispatch, publishing to the rolling `helpers-latest` GitHub Release with `release-meta.json` & `SHA256SUMS.txt`.
+  - Added `backends/helper_updater.py` (stdlib only, 24h local cache so normal restarts stay 0ms) to auto-download & safely replace outdated/missing helpers.
+  - Wired into `backends/macos.py` and `backends/windows.py` (`ensure_helper()`).
+- **Files added:** `.github/workflows/build-helpers.yml`, `backends/helper_updater.py`, `tests/test_helper_updater.py`.
+- **Files modified:** `backends/macos.py`, `backends/windows.py`, `PROJECT_HISTORY.md`.
+- **Verification:** `py_compile` passed; `unittest` **21/21 passed**; synced to global plugin.

@@ -552,18 +552,33 @@ internal static class Program
 
         if (!string.IsNullOrEmpty(label))
         {
-            string text = $"*  {label}  -  Esc to stop";
+            string text = $"✦  {label}  ·  Esc to stop";
             using var font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
-            var sz = TextRenderer.MeasureText(text, font);
-            int pillW = Math.Min(w - 32, sz.Width + 24);
-            int pillH = sz.Height + 10;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            var sz = g.MeasureString(text, font);
+            int pillW = Math.Min(w - 32, (int)Math.Ceiling(sz.Width) + 28);
+            int pillH = (int)Math.Ceiling(sz.Height) + 12;
             int pillX = Math.Max(16, (w - pillW) / 2);
-            using var bg = new SolidBrush(Color.FromArgb(232, 248, 248, 252));
-            using var border = new Pen(Color.White, 1.2f);
-            g.FillRectangle(bg, pillX, 16, pillW, pillH);
-            g.DrawRectangle(border, pillX, 16, pillW, pillH);
-            TextRenderer.DrawText(g, text, font, new Point(pillX + 12, 21), Color.FromArgb(24, 24, 30));
+            using var bg = new SolidBrush(Color.FromArgb(238, 248, 248, 252));
+            using var border = new Pen(Color.FromArgb(255, 255, 255, 255), 1.4f);
+            using var textBrush = new SolidBrush(Color.FromArgb(255, 24, 24, 30));
+            using var pillPath = RoundedRect(new Rectangle(pillX, 14, pillW, pillH), pillH / 2);
+            g.FillPath(bg, pillPath);
+            g.DrawPath(border, pillPath);
+            g.DrawString(text, font, textBrush, pillX + 14, 20);
         }
+    }
+
+    private static GraphicsPath RoundedRect(Rectangle bounds, int radius)
+    {
+        int d = Math.Max(2, radius * 2);
+        var path = new GraphicsPath();
+        path.AddArc(bounds.X, bounds.Y, d, d, 180, 90);
+        path.AddArc(bounds.Right - d, bounds.Y, d, d, 270, 90);
+        path.AddArc(bounds.Right - d, bounds.Bottom - d, d, d, 0, 90);
+        path.AddArc(bounds.X, bounds.Bottom - d, d, d, 90, 90);
+        path.CloseFigure();
+        return path;
     }
 
     private static int ShowOverlay(string[] args)
@@ -689,10 +704,12 @@ internal static class Program
             {
                 g.Clear(Color.Transparent);
                 g.SmoothingMode = SmoothingMode.AntiAlias;
-                using var bg = new SolidBrush(Color.FromArgb(238, 248, 248, 252));
-                using var border = new Pen(Color.White, 1.5f);
-                g.FillRectangle(bg, 1, 1, pipCanvas.Width - 2, pipCanvas.Height - 2);
-                g.DrawRectangle(border, 1, 1, pipCanvas.Width - 2, pipCanvas.Height - 2);
+                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                using var cardPath = RoundedRect(new Rectangle(1, 1, pipCanvas.Width - 2, pipCanvas.Height - 2), 12);
+                using var bg = new SolidBrush(Color.FromArgb(242, 248, 248, 252));
+                using var border = new Pen(Color.FromArgb(255, 255, 255, 255), 1.5f);
+                g.FillPath(bg, cardPath);
+                g.DrawPath(border, cardPath);
 
                 int dotAlpha = (int)((0.55 + 0.45 * Math.Sin(breathPhase * 1.5)) * 255);
                 using var dot = new SolidBrush(Color.FromArgb(dotAlpha, 40, 185, 108));
@@ -700,13 +717,16 @@ internal static class Program
 
                 using var titleFont = new Font("Segoe UI", 8.5f, FontStyle.Bold);
                 using var subFont = new Font("Segoe UI", 7.8f, FontStyle.Regular);
-                TextRenderer.DrawText(g, appName.Length > 24 ? appName[..24] : appName, titleFont, new Point(26, 8), Color.FromArgb(24, 24, 30));
+                using var titleBrush = new SolidBrush(Color.FromArgb(255, 24, 24, 30));
+                using var subBrush = new SolidBrush(Color.FromArgb(255, 88, 88, 98));
+                var shortApp = appName.Length > 24 ? appName[..24] : appName;
+                g.DrawString(shortApp, titleFont, titleBrush, 26, 8);
                 var st = label.Length > 18 ? label[..18] : label;
-                var sz = TextRenderer.MeasureText(st, subFont);
-                TextRenderer.DrawText(g, st, subFont, new Point(pipCanvas.Width - sz.Width - 10, 9), Color.FromArgb(88, 88, 98));
+                var sz = g.MeasureString(st, subFont);
+                g.DrawString(st, subFont, subBrush, pipCanvas.Width - sz.Width - 10, 9);
 
                 var thumbRect = new Rectangle(8, 32, pipCanvas.Width - 16, pipCanvas.Height - 40);
-                using var dark = new SolidBrush(Color.FromArgb(230, 26, 26, 30));
+                using var dark = new SolidBrush(Color.FromArgb(240, 26, 26, 30));
                 g.FillRectangle(dark, thumbRect);
                 lock (pipLock)
                 {

@@ -55,6 +55,7 @@ class WindowsBackend(DesktopBackend):
         self._daemon_lock = threading.Lock()
         self._overlay_proc: Optional[subprocess.Popen] = None
         self._overlay_state_file = Path(tempfile.gettempdir()) / "my_pc_agent_overlay.json"
+        self._overlay_pid_file = Path(tempfile.gettempdir()) / "my_pc_agent_overlay.pid"
         self._overlay_state: dict = {
             "visible": False,
             "label": "my-pc-agent",
@@ -64,11 +65,29 @@ class WindowsBackend(DesktopBackend):
 
     def ensure_helper(self, auto_build: bool = True) -> Optional[Path]:
         existing = _find_helper_bin()
-        if existing:
-            return existing
+        if auto_build:
+            try:
+                from .helper_updater import ensure_latest_helper
+
+                downloaded = ensure_latest_helper("windows", "WinCuaHelper.exe", existing_path=existing)
+                if downloaded and downloaded.exists():
+                    return downloaded
+            except Exception:
+                pass
         csproj = _find_helper_csproj()
+        needs_rebuild = False
+        if existing and csproj:
+            cs_file = csproj.parent / "WinCuaHelper.cs"
+            try:
+                if cs_file.exists() and cs_file.stat().st_mtime > existing.stat().st_mtime:
+                    needs_rebuild = True
+            except OSError:
+                pass
+        if existing and not needs_rebuild:
+            return existing
         if not auto_build or not csproj or not shutil.which("dotnet"):
-            return None
+            return existing
+        self._kill_stale_overlay()
         try:
             subprocess.run(
                 [
@@ -93,7 +112,22 @@ class WindowsBackend(DesktopBackend):
             )
             return _find_helper_bin()
         except (OSError, subprocess.SubprocessError):
-            return None
+            return existing
+
+    def _kill_stale_overlay(self) -> None:
+        try:
+            if self._overlay_pid_file.exists():
+                old_pid = self._overlay_pid_file.read_text(encoding="utf-8").strip()
+                if old_pid.isdigit() and os.name == "nt":
+                    subprocess.run(
+                        ["taskkill", "/F", "/PID", old_pid],
+                        capture_output=True,
+                        timeout=3,
+                        creationflags=_CREATE_NO_WINDOW,
+                    )
+                self._overlay_pid_file.unlink(missing_ok=True)
+        except (OSError, subprocess.SubprocessError):
+            pass
 
     def _ensure_daemon(self) -> Optional[subprocess.Popen]:
         helper = self.ensure_helper(auto_build=False)
@@ -322,9 +356,10 @@ class WindowsBackend(DesktopBackend):
     def _ensure_overlay_daemon(self) -> bool:
         if self._overlay_proc and self._overlay_proc.poll() is None:
             return True
-        helper = self.ensure_helper(auto_build=False)
+        helper = self.ensure_helper(auto_build=True)
         if not helper:
             return False
+        self._kill_stale_overlay()
         self._write_overlay_state()
         try:
             self._overlay_proc = subprocess.Popen(
@@ -334,6 +369,10 @@ class WindowsBackend(DesktopBackend):
                 stderr=subprocess.DEVNULL,
                 creationflags=_CREATE_NO_WINDOW,
             )
+            try:
+                self._overlay_pid_file.write_text(str(self._overlay_proc.pid), encoding="utf-8")
+            except OSError:
+                pass
             return True
         except OSError:
             return False
@@ -453,6 +492,12 @@ class WindowsBackend(DesktopBackend):
 
     def stop_esc_watcher(self) -> None:
         self._esc_stop.set()
+        try:
+            self._overlay_state["visible"] = False
+            self._overlay_state["stop"] = True
+            self._write_overlay_state()
+        except Exception:
+            pass
         if self._daemon_proc and self._daemon_proc.poll() is None:
             try:
                 self._daemon_proc.terminate()
@@ -465,6 +510,7 @@ class WindowsBackend(DesktopBackend):
             except OSError:
                 pass
             self._overlay_proc = None
+        self._kill_stale_overlay()
 
     def capabilities(self) -> dict:
         helper_bin = _find_helper_bin()

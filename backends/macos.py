@@ -97,6 +97,15 @@ class MacOSBackend(DesktopBackend):
         existing = _find_helper_bin()
         if existing:
             return existing
+        if auto_build:
+            try:
+                from .helper_updater import ensure_latest_helper
+
+                downloaded = ensure_latest_helper("macos", "my_pc_agent_macos", existing_path=existing)
+                if downloaded and downloaded.exists():
+                    return downloaded
+            except Exception:
+                pass
         src = _find_helper_src()
         if not auto_build or not src or not shutil.which("swiftc"):
             return None

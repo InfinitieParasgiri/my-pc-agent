@@ -1,0 +1,89 @@
+name: Build Native Helpers
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "helpers/macos/**"
+      - "helpers/windows/**"
+      - ".github/workflows/build-helpers.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Publish WinCuaHelper.exe (self-contained single file)
+        run: >
+          dotnet publish helpers/windows/WinCuaHelper.csproj
+          -c Release -r win-x64 --self-contained true
+          -p:PublishSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true
+          -o dist/windows
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-helper
+          path: dist/windows/WinCuaHelper.exe
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile universal macOS helper (arm64 + x86_64)
+        run: |
+          mkdir -p dist/macos
+          swiftc -O -target arm64-apple-macos13.0 helpers/macos/MacHelper.swift \
+            -framework AppKit -framework ApplicationServices -framework CoreGraphics \
+            -o dist/macos/my_pc_agent_macos-arm64
+          swiftc -O -target x86_64-apple-macos13.0 helpers/macos/MacHelper.swift \
+            -framework AppKit -framework ApplicationServices -framework CoreGraphics \
+            -o dist/macos/my_pc_agent_macos-x86_64
+          lipo -create dist/macos/my_pc_agent_macos-arm64 dist/macos/my_pc_agent_macos-x86_64 \
+            -output dist/macos/my_pc_agent_macos
+          codesign --force --sign - dist/macos/my_pc_agent_macos
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-helper
+          path: dist/macos/my_pc_agent_macos
+
+  publish-release:
+    needs: [build-windows, build-macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Prepare release assets
+        run: |
+          mkdir -p release
+          cp artifacts/windows-helper/WinCuaHelper.exe release/WinCuaHelper.exe
+          cp artifacts/macos-helper/my_pc_agent_macos release/my_pc_agent_macos
+          cat > release/release-meta.json <<EOF
+          {
+            "sha": "${{ github.sha }}",
+            "built_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          }
+          EOF
+          cd release && sha256sum WinCuaHelper.exe my_pc_agent_macos > SHA256SUMS.txt
+      - name: Publish rolling helpers-latest release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: helpers-latest
+          name: Native Helpers (latest)
+          body: |
+            Automated native helper builds for `my-pc-agent`.
+            - **Windows (x64):** `WinCuaHelper.exe` (self-contained — no .NET SDK required)
+            - **macOS (universal arm64 + x86_64):** `my_pc_agent_macos` (ad-hoc signed)
+          files: |
+            release/WinCuaHelper.exe
+            release/my_pc_agent_macos
+            release/release-meta.json
+            release/SHA256SUMS.txt
+          make_latest: "true"
