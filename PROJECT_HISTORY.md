@@ -142,3 +142,7 @@
 - **Files added:** `.github/workflows/build-helpers.yml`, `backends/helper_updater.py`, `tests/test_helper_updater.py`.
 - **Files modified:** `backends/macos.py`, `backends/windows.py`, `PROJECT_HISTORY.md`.
 - **Verification:** `py_compile` passed; `unittest` **21/21 passed**; synced to global plugin.
+
+## 2026-12-25 — Fix Missing `using System.IO;` in `WinCuaHelper.cs`
+- **Root cause:** GitHub Actions `build-windows` failed with `CS0103` (`Path` / `File` not found) because `System.IO` wasn't imported explicitly in `WinCuaHelper.cs`.
+- **Fix:** Added `using System.IO;` to `helpers/windows/WinCuaHelper.cs`.
