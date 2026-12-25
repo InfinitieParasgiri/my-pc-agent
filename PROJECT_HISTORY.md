@@ -207,3 +207,11 @@
   4. **Live Progress Bar in Mini PiP Card** — parses `X/Y` automatically from status text and renders a rounded green progress bar along the bottom edge.
 - **Files modified:** `helpers/macos/MacHelper.swift`, `helpers/windows/WinCuaHelper.cs`, `PROJECT_HISTORY.md`.
 - **Verification:** Compiled & ad-hoc signed `my_pc_agent_macos` (0 warnings); `unittest` **24/24 passed**; synced to global plugin.
+
+## 2026-12-25 — Hands-Free Earbud Auto-Send (`voice_trigger.py`) & Persistent Done Pill
+- **Feature:**
+  - Added optional `voice_trigger.py` (no new required deps) that listens to earbuds continuously, waits for silence (~1.4s), pastes into Antigravity, and presses `Enter` automatically so AI starts driving `my-pc-agent` immediately. Supports wake phrase (`--wake "hey sky"` or `--no-wake`) plus voice `"close overlay"` / `"stop agent"`.
+  - Updated `browser_close(keep_overlay=True)` in `my_pc_agent.py` to keep the top-center status pill open (`✓ Done · Ready for next task`) until the user says **"close"** or **double-taps `Esc`**.
+- **Files added:** `voice_trigger.py`.
+- **Files modified:** `my_pc_agent.py`, `pyproject.toml`, `tests/test_skydive_live.py`, `PROJECT_HISTORY.md`.
+- **Verification:** `py_compile` passed; `unittest` **25/25 passed**; synced to global plugin.

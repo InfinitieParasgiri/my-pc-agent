@@ -536,15 +536,18 @@ def browser_screenshot():
 
 
 @mcp.tool()
-def browser_close():
-    """Close the CDP browser session and hide the overlay cleanly."""
+def browser_close(keep_overlay: bool = True):
+    """Close the CDP browser session. By default keeps top-center status pill open as 'Done' until close/double-Esc."""
     browser.close()
     try:
-        backend.set_overlay(visible=False)
+        if keep_overlay:
+            backend.update_overlay_label("Done · Ready for next task")
+        else:
+            backend.set_overlay(visible=False)
     except Exception:
         pass
-    logger.info("Closed CDP browser session")
-    return {"closed": True}
+    logger.info("Closed CDP browser session (keep_overlay=%s)", keep_overlay)
+    return {"closed": True, "overlay_kept": keep_overlay}
 
 
 @mcp.tool()

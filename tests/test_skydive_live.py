@@ -2,6 +2,7 @@
 import unittest
 
 from skydive_live import parse_action_json
+from voice_trigger import strip_wake_phrase
 
 
 class TestSkydiveLive(unittest.TestCase):
@@ -20,6 +21,11 @@ class TestSkydiveLive(unittest.TestCase):
         obj = parse_action_json("I finished checking the page.")
         self.assertEqual(obj["action"], "done")
         self.assertIn("finished checking", obj["say"])
+
+    def test_wake_phrase_stripping(self):
+        self.assertEqual(strip_wake_phrase("Hey Sky, open YouTube", "hey sky"), "open YouTube")
+        self.assertIsNone(strip_wake_phrase("normal chat with friend", "hey sky"))
+        self.assertEqual(strip_wake_phrase("open Brave", ""), "open Brave")
 
 
 if __name__ == "__main__":
