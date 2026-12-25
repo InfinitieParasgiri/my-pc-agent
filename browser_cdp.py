@@ -646,6 +646,39 @@ class BrowserCdpEngine:
             time.sleep(0.2)
         raise TimeoutError(f"Timed out waiting for text={text!r} selector={selector!r}")
 
+    def guide_ref(self, ref: str, label: str = "", duration: float = 4.0) -> dict:
+        safe_ref = json.dumps(str(ref))
+        safe_label = json.dumps(str(label or "Look here"))
+        ms = int(max(0.8, min(float(duration), 30.0)) * 1000)
+        result = self.eval_js(
+            f"""(() => {{
+              const el = (window.__mpcRefs || {{}})[{safe_ref}];
+              if (!el) return {{ok: false, error: 'Ref not found. Call browser_snapshot() first.'}};
+              el.scrollIntoView({{block: 'center', behavior: 'smooth'}});
+              const prev = document.getElementById('__mpc_guide_overlay');
+              if (prev) prev.remove();
+              const r = el.getBoundingClientRect();
+              const wrap = document.createElement('div');
+              wrap.id = '__mpc_guide_overlay';
+              wrap.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;';
+              const box = document.createElement('div');
+              box.style.cssText = `position:fixed;left:${{r.left - 5}}px;top:${{r.top - 5}}px;width:${{r.width + 10}}px;height:${{r.height + 10}}px;border:3px solid #38bdf8;border-radius:10px;background:rgba(56,189,248,0.12);box-shadow:0 0 0 6px rgba(56,189,248,0.20),0 8px 28px rgba(0,0,0,0.28);transition:all 0.2s ease;`;
+              const tip = document.createElement('div');
+              tip.textContent = '✦ ' + {safe_label};
+              const tipTop = r.top > 46 ? r.top - 42 : r.bottom + 12;
+              const tipLeft = Math.max(12, Math.min(window.innerWidth - 260, r.left));
+              tip.style.cssText = `position:fixed;left:${{tipLeft}}px;top:${{tipTop}}px;padding:7px 14px;border-radius:999px;background:#0f172a;color:#fff;font:600 13px/1.2 -apple-system,Segoe UI,sans-serif;box-shadow:0 6px 20px rgba(0,0,0,0.35);white-space:nowrap;`;
+              wrap.appendChild(box);
+              wrap.appendChild(tip);
+              document.body.appendChild(wrap);
+              setTimeout(() => wrap.remove(), {ms});
+              return {{ok: true, rect: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)]}};
+            }})()"""
+        )
+        if not result or not result.get("ok"):
+            raise ValueError((result or {}).get("error", f"Could not guide to {ref}"))
+        return result
+
     def scroll(self, direction: str = "down", pixels: int = 650) -> dict:
         dy = abs(int(pixels)) if direction.lower() != "up" else -abs(int(pixels))
         pos = self.eval_js(f"(() => {{ window.scrollBy(0, {dy}); return {{scrollY: Math.round(window.scrollY), scrollHeight: document.documentElement.scrollHeight}}; }})()")

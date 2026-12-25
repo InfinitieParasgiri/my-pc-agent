@@ -204,6 +204,28 @@ class DesktopBackend:
     def update_overlay_label(self, label: str) -> None:
         return None
 
+    def guide_point(
+        self,
+        x: int,
+        y: int,
+        label: str = "",
+        bounds: Optional[Tuple[int, int, int, int]] = None,
+    ) -> bool:
+        return False
+
+    def set_annotations(self, items: List[dict], label: str = "Guide") -> bool:
+        return False
+
+    def clear_annotations(self) -> bool:
+        return False
+
+    def mouse_position(self) -> Optional[Tuple[int, int]]:
+        try:
+            pos = self.pag.position()
+            return (int(pos[0]), int(pos[1]))
+        except Exception:
+            return None
+
     def start_esc_watcher(self, cancel_file: str) -> bool:
         return False
 

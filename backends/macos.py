@@ -399,6 +399,45 @@ class MacOSBackend(DesktopBackend):
         self._overlay_state["label"] = label
         self._write_overlay_state()
 
+    def guide_point(
+        self,
+        x: int,
+        y: int,
+        label: str = "",
+        bounds: Optional[Tuple[int, int, int, int]] = None,
+    ) -> bool:
+        if not self._ensure_overlay_daemon():
+            return False
+        self._overlay_state["visible"] = True
+        self._overlay_state["cursor_x"] = float(x)
+        self._overlay_state["cursor_y"] = float(y)
+        self._overlay_state["spotlight"] = True
+        self._overlay_state["tooltip"] = label or "Look here"
+        self._overlay_state["label"] = label or "Guiding..."
+        if bounds and bounds[2] > 0 and bounds[3] > 0:
+            self._overlay_state["highlight_rect"] = [float(v) for v in bounds]
+        else:
+            self._overlay_state.pop("highlight_rect", None)
+        self._write_overlay_state()
+        return True
+
+    def set_annotations(self, items: List[dict], label: str = "Guide") -> bool:
+        if not self._ensure_overlay_daemon():
+            return False
+        self._overlay_state["visible"] = True
+        self._overlay_state["label"] = label
+        self._overlay_state["annotations"] = items
+        self._write_overlay_state()
+        return True
+
+    def clear_annotations(self) -> bool:
+        self._overlay_state["annotations"] = []
+        self._overlay_state["tooltip"] = ""
+        self._overlay_state["spotlight"] = False
+        self._overlay_state.pop("highlight_rect", None)
+        self._write_overlay_state()
+        return True
+
     def click(self, x: int, y: int, double: bool = False) -> None:
         rx, ry = self.real_point(x, y)
         self.show_agent_cursor(rx, ry, label="Clicking...", is_click=True)

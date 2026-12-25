@@ -180,3 +180,30 @@
   4. Added `-p:EnableCompressionInSingleFile=true` in `.github/workflows/build-helpers.yml` to shrink `WinCuaHelper.exe` download size dramatically.
 - **Files modified:** `helpers/windows/WinCuaHelper.cs`, `.github/workflows/build-helpers.yml`, `PROJECT_HISTORY.md`.
 - **Verification:** `py_compile` passed; `unittest` **21/21 passed**; synced to global plugin.
+
+## 2026-12-25 — Skydive Guide Mode (macOS + Windows + CDP Browser) & Auto-Yield
+- **Feature:** Added Skydive-style interactive guidance, screen annotations, and instant human takeover across macOS, Windows, and CDP browsers (zero extra dependencies):
+  - Native `OverlayView` (macOS `MacHelper.swift`) & `RunOverlayDaemon` (Windows `WinCuaHelper.cs`) now render pulsing spotlight rings, floating tooltip callout bubbles, highlight boxes, and numbered step badges (`1`, `2`, `3`, ...).
+  - Added 6 new MCP tools in `my_pc_agent.py`: `guide_point`, `guide_element`, `browser_guide`, `annotate_screen`, `clear_annotations`, and `guide_walkthrough`.
+  - Added `guide_ref()` in `browser_cdp.py` for zero-drift in-DOM spotlight ring + tooltip over any web element (`[b1]`).
+  - Added **Auto-Yield** inside `run_steps`: pauses cleanly and hides the overlay if the user physically moves their mouse `> 120px`.
+- **Files modified:** `helpers/macos/MacHelper.swift`, `helpers/windows/WinCuaHelper.cs`, `backends/base.py`, `backends/macos.py`, `backends/windows.py`, `browser_cdp.py`, `my_pc_agent.py`, `PROJECT_HISTORY.md`.
+- **Verification:** Compiled & ad-hoc signed `my_pc_agent_macos` (0 warnings); `py_compile` passed; `unittest` **21/21 passed**; synced to global plugin.
+
+## 2026-12-25 — Added `skydive_live.py` Companion Mode (Gemini + Offline Ollama)
+- **Feature:** Added zero-extra-dependency standalone `skydive_live.py` companion (Opensky/Skydive-style live vision loop) reusing all `my-pc-agent` desktop, overlay, safety, double-`Esc`, Auto-Yield, and CDP browser engines:
+  - Supports **Gemini** (`GEMINI_API_KEY`, default `gemini-2.5-flash`) and **100% local offline Ollama** (`--provider ollama --model qwen2.5vl`).
+  - Optional spoken replies on macOS via built-in `say` (`SKYDIVE_VOICE=1`).
+  - Exposes `guide_point`, `annotate_screen`, `clear_annotations`, `click`, `type_at`, `press_keys`, `scroll`, `open_app`, `focus_window`, `list_windows`, `browser_open`, `browser_goto`, `browser_click`, `browser_guide`, and `done`.
+- **Files added:** `skydive_live.py`, `tests/test_skydive_live.py`.
+- **Files modified:** `pyproject.toml`, `README.md`, `PROJECT_HISTORY.md`.
+- **Verification:** `py_compile` passed; `unittest` **24/24 passed**; synced to global plugin.
+
+## 2026-12-25 — Skydive Signature UI Upgrades (macOS + Windows)
+- **Feature:** Added all 4 signature Skydive UI/motion upgrades with 1:1 parity across `MacHelper.swift` (macOS) and `WinCuaHelper.cs` (Windows):
+  1. **True Spotlight Dim Mask** — softly dims background (~28% alpha) with a bright rounded cutout around the guided target (or circular cutout at cursor tip).
+  2. **Critically-Damped Spring Cursor Physics + Fading Glow Trail** — smooth natural glide & settle plus a 7-point fading blue glow trail.
+  3. **Animated Status Pill** — 3-dot wave equalizer animation + `2×Esc stop` hint, turning green `✓ Done` when finished.
+  4. **Live Progress Bar in Mini PiP Card** — parses `X/Y` automatically from status text and renders a rounded green progress bar along the bottom edge.
+- **Files modified:** `helpers/macos/MacHelper.swift`, `helpers/windows/WinCuaHelper.cs`, `PROJECT_HISTORY.md`.
+- **Verification:** Compiled & ad-hoc signed `my_pc_agent_macos` (0 warnings); `unittest` **24/24 passed**; synced to global plugin.

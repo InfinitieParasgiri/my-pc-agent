@@ -554,20 +554,35 @@ internal static class Program
 
         if (!string.IsNullOrEmpty(label))
         {
-            string text = $"✦  {label}  ·  Esc to stop";
+            bool isDone = label.TrimStart().StartsWith("Done", StringComparison.OrdinalIgnoreCase);
+            string text = isDone ? $"✓  {label}" : $"{label}  ·  2×Esc stop";
             using var font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
             var sz = g.MeasureString(text, font);
-            int pillW = Math.Min(w - 32, (int)Math.Ceiling(sz.Width) + 28);
+            int leadW = isDone ? 0 : 28;
+            int pillW = Math.Min(w - 32, (int)Math.Ceiling(sz.Width) + 28 + leadW);
             int pillH = (int)Math.Ceiling(sz.Height) + 12;
             int pillX = Math.Max(16, (w - pillW) / 2);
-            using var bg = new SolidBrush(Color.FromArgb(238, 248, 248, 252));
-            using var border = new Pen(Color.FromArgb(255, 255, 255, 255), 1.4f);
+            using var bg = new SolidBrush(Color.FromArgb(240, 248, 248, 252));
+            using var border = new Pen(isDone ? Color.FromArgb(245, 45, 198, 114) : Color.FromArgb(255, 255, 255, 255), 1.4f);
             using var textBrush = new SolidBrush(Color.FromArgb(255, 24, 24, 30));
             using var pillPath = RoundedRect(new Rectangle(pillX, 14, pillW, pillH), pillH / 2);
             g.FillPath(bg, pillPath);
             g.DrawPath(border, pillPath);
-            g.DrawString(text, font, textBrush, pillX + 14, 20);
+            if (!isDone)
+            {
+                for (int i = 0; i < 3; i++)
+                {
+                    double wave = Math.Sin(breathPhase * 2.4 - i * 0.9);
+                    float dr = (float)(2.6 + Math.Max(0, wave) * 1.1);
+                    float dx = pillX + 14 + i * 8.5f;
+                    float dy = 14 + pillH / 2f + (float)(wave * 2.2);
+                    int da = (int)((0.65 + Math.Max(0, wave) * 0.35) * 255);
+                    using var db = new SolidBrush(Color.FromArgb(da, 46, 142, 250));
+                    g.FillEllipse(db, dx - dr, dy - dr, dr * 2, dr * 2);
+                }
+            }
+            g.DrawString(text, font, textBrush, pillX + 14 + leadW, 20);
         }
     }
 
@@ -621,7 +636,12 @@ internal static class Program
         bool visible = false;
         bool wasVisible = false;
         bool showCursor = false;
+        bool spotlightMode = false;
+        string tooltipText = "";
+        var annotations = new List<(double x, double y, double w, double h, string label, string badge)>();
         double curX = 0, curY = 0, targetX = 0, targetY = 0;
+        double velX = 0, velY = 0;
+        var trail = new List<PointF>();
         double ripple = 1.0, clickScale = 1.0, breathPhase = 0.0, highlightAlpha = 0.0;
         Rectangle? highlightRect = null;
         int lastClickSeq = 0;
@@ -654,6 +674,23 @@ internal static class Program
             {
                 g.Clear(Color.Transparent);
                 g.SmoothingMode = SmoothingMode.AntiAlias;
+                // True Skydive Spotlight Dim Mask with cutout around guided target
+                if (spotlightMode && showCursor)
+                {
+                    using var dimPath = new GraphicsPath(FillMode.Alternate);
+                    dimPath.AddRectangle(new Rectangle(0, 0, overlayCanvas.Width, overlayCanvas.Height));
+                    if (highlightRect.HasValue && highlightRect.Value.Width > 6 && highlightRect.Value.Height > 6)
+                    {
+                        var hr = Rectangle.Inflate(highlightRect.Value, 8, 8);
+                        dimPath.AddPath(RoundedRect(hr, 12), false);
+                    }
+                    else
+                    {
+                        dimPath.AddEllipse((float)(curX - 46), (float)(curY - 46), 92, 92);
+                    }
+                    using var dimBrush = new SolidBrush(Color.FromArgb(72, 10, 12, 16));
+                    g.FillPath(dimBrush, dimPath);
+                }
                 DrawGlowBorder(g, overlayCanvas.Width, overlayCanvas.Height, label, breathPhase);
 
                 if (highlightRect.HasValue && highlightAlpha > 0.02)
@@ -665,10 +702,86 @@ internal static class Program
                     g.DrawRectangle(hp, r);
                 }
 
+                // Skydive annotations (numbered step badges + highlight boxes + callouts)
+                foreach (var a in annotations)
+                {
+                    if (a.w > 4 && a.h > 4)
+                    {
+                        var ar = new Rectangle((int)a.x, (int)a.y, (int)a.w, (int)a.h);
+                        using var afill = new SolidBrush(Color.FromArgb(36, 65, 165, 255));
+                        using var apen = new Pen(Color.FromArgb(235, 255, 255, 255), 2.2f);
+                        g.FillRectangle(afill, ar);
+                        g.DrawRectangle(apen, ar);
+                    }
+                    if (!string.IsNullOrEmpty(a.badge))
+                    {
+                        var br = new Rectangle((int)a.x - 12, (int)a.y - 12, 26, 26);
+                        using var bfill = new SolidBrush(Color.FromArgb(245, 24, 28, 38));
+                        using var bpen = new Pen(Color.White, 1.8f);
+                        using var bf = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+                        using var bt = new SolidBrush(Color.White);
+                        g.FillEllipse(bfill, br);
+                        g.DrawEllipse(bpen, br);
+                        var bsz = g.MeasureString(a.badge, bf);
+                        g.DrawString(a.badge, bf, bt, br.X + (br.Width - bsz.Width) / 2f, br.Y + (br.Height - bsz.Height) / 2f);
+                    }
+                    if (!string.IsNullOrEmpty(a.label))
+                    {
+                        using var lf = new Font("Segoe UI", 9f, FontStyle.Bold);
+                        var lsz = g.MeasureString(a.label, lf);
+                        int lw = (int)Math.Ceiling(lsz.Width) + 20;
+                        int lh = (int)Math.Ceiling(lsz.Height) + 10;
+                        int lx = Math.Clamp((int)a.x + 18, 12, Math.Max(12, overlayCanvas.Width - lw - 12));
+                        int ly = Math.Clamp((int)a.y - lh - 6, 12, Math.Max(12, overlayCanvas.Height - lh - 12));
+                        using var lp = RoundedRect(new Rectangle(lx, ly, lw, lh), 8);
+                        using var lbg = new SolidBrush(Color.FromArgb(242, 250, 250, 252));
+                        using var lbd = new Pen(Color.White, 1.2f);
+                        using var ltb = new SolidBrush(Color.FromArgb(255, 24, 24, 30));
+                        g.FillPath(lbg, lp);
+                        g.DrawPath(lbd, lp);
+                        g.DrawString(a.label, lf, ltb, lx + 10, ly + 5);
+                    }
+                }
+
+                if (showCursor && trail.Count > 1)
+                {
+                    for (int i = 0; i < trail.Count; i++)
+                    {
+                        float frac = (float)(i + 1) / (trail.Count + 1);
+                        float tr = 3f + frac * 5f;
+                        int ta = (int)(frac * 72);
+                        using var tb = new SolidBrush(Color.FromArgb(ta, 90, 184, 255));
+                        g.FillEllipse(tb, trail[i].X - tr, trail[i].Y - tr, tr * 2, tr * 2);
+                    }
+                }
                 if (showCursor)
                 {
                     float tx = (float)curX;
                     float ty = (float)curY;
+                    if (spotlightMode)
+                    {
+                        float sr = (float)(18 + 7 * Math.Abs(Math.Sin(breathPhase * 1.4)));
+                        using var sf = new SolidBrush(Color.FromArgb(46, 75, 180, 255));
+                        using var sp = new Pen(Color.FromArgb(225, 255, 255, 255), 2.4f);
+                        g.FillEllipse(sf, tx - sr, ty - sr, sr * 2, sr * 2);
+                        g.DrawEllipse(sp, tx - sr, ty - sr, sr * 2, sr * 2);
+                    }
+                    if (!string.IsNullOrEmpty(tooltipText))
+                    {
+                        using var tf = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+                        var tsz = g.MeasureString(tooltipText, tf);
+                        int tw = (int)Math.Ceiling(tsz.Width) + 22;
+                        int th = (int)Math.Ceiling(tsz.Height) + 12;
+                        int txp = Math.Clamp((int)tx + 22, 14, Math.Max(14, overlayCanvas.Width - tw - 14));
+                        int typ = Math.Clamp((int)ty - th / 2, 14, Math.Max(14, overlayCanvas.Height - th - 14));
+                        using var tp = RoundedRect(new Rectangle(txp, typ, tw, th), th / 2);
+                        using var tbg = new SolidBrush(Color.FromArgb(245, 250, 250, 252));
+                        using var tbd = new Pen(Color.White, 1.4f);
+                        using var tbr = new SolidBrush(Color.FromArgb(255, 24, 24, 30));
+                        g.FillPath(tbg, tp);
+                        g.DrawPath(tbd, tp);
+                        g.DrawString(tooltipText, tf, tbr, txp + 11, typ + 6);
+                    }
                     if (ripple < 1.0)
                     {
                         float rad = (float)(8 + ripple * 30);
@@ -737,6 +850,17 @@ internal static class Program
                 {
                     if (pipBitmap != null) g.DrawImage(pipBitmap, thumbRect);
                 }
+                // Live step progress bar when status contains "X/Y"
+                var pm = System.Text.RegularExpressions.Regex.Match(label, @"(\d+)\s*/\s*(\d+)");
+                if (pm.Success && double.TryParse(pm.Groups[1].Value, out var pc) && double.TryParse(pm.Groups[2].Value, out var pt) && pt > 0)
+                {
+                    double pct = Math.Clamp(pc / pt, 0.05, 1.0);
+                    int tw = pipCanvas.Width - 20;
+                    using var track = new SolidBrush(Color.FromArgb(150, 200, 200, 210));
+                    using var fill = new SolidBrush(Color.FromArgb(245, 40, 185, 108));
+                    g.FillRectangle(track, 10, pipCanvas.Height - 6, tw, 3);
+                    g.FillRectangle(fill, 10, pipCanvas.Height - 6, (int)(tw * pct), 3);
+                }
             }
             pip.RenderBitmap(pipCanvas, 255);
         }
@@ -793,6 +917,22 @@ internal static class Program
                                 (int)hr[2].GetDouble(), (int)hr[3].GetDouble());
                             highlightAlpha = 1.0;
                         }
+                        tooltipText = root.TryGetProperty("tooltip", out var ttEl) ? ttEl.GetString() ?? "" : "";
+                        spotlightMode = root.TryGetProperty("spotlight", out var spEl) && spEl.GetBoolean();
+                        if (root.TryGetProperty("annotations", out var anEl) && anEl.ValueKind == JsonValueKind.Array)
+                        {
+                            annotations.Clear();
+                            foreach (var item in anEl.EnumerateArray())
+                            {
+                                double ax = item.TryGetProperty("x", out var axE) ? axE.GetDouble() : 0;
+                                double ay = item.TryGetProperty("y", out var ayE) ? ayE.GetDouble() : 0;
+                                double aw = item.TryGetProperty("w", out var awE) ? awE.GetDouble() : 0;
+                                double ah = item.TryGetProperty("h", out var ahE) ? ahE.GetDouble() : 0;
+                                string al = item.TryGetProperty("label", out var alE) ? alE.GetString() ?? "" : "";
+                                string ab = item.TryGetProperty("badge", out var abE) ? abE.GetString() ?? "" : "";
+                                annotations.Add((ax, ay, aw, ah, al, ab));
+                            }
+                        }
                         if (root.TryGetProperty("cursor_x", out var cxEl) && root.TryGetProperty("cursor_y", out var cyEl))
                         {
                             targetX = cxEl.GetDouble();
@@ -817,8 +957,18 @@ internal static class Program
                 breathPhase += 0.11;
                 if (showCursor)
                 {
-                    curX += (targetX - curX) * 0.34;
-                    curY += (targetY - curY) * 0.34;
+                    // Critically-damped spring cursor physics
+                    double stiffness = 0.28, damping = 0.68;
+                    velX = (velX + (targetX - curX) * stiffness) * damping;
+                    velY = (velY + (targetY - curY) * stiffness) * damping;
+                    curX += velX;
+                    curY += velY;
+                    if (Math.Sqrt(velX * velX + velY * velY) > 1.2)
+                    {
+                        trail.Add(new PointF((float)curX, (float)curY));
+                        if (trail.Count > 7) trail.RemoveAt(0);
+                    }
+                    else if (trail.Count > 0) trail.RemoveAt(0);
                 }
                 if (ripple < 1.0) ripple = Math.Min(1.0, ripple + 0.085);
                 if (clickScale < 1.0) clickScale = Math.Min(1.0, clickScale + 0.06);

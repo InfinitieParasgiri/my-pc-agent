@@ -316,10 +316,26 @@ def run_steps(steps: List[Dict[str, Any]], stop_on_error: bool = True, return_di
 
     results: List[Dict[str, Any]] = []
     pinned_window_id: Optional[str] = None
+    last_mouse = backend.mouse_position()
     for idx, step in enumerate(steps, start=1):
         try:
             canceller.check()
             action_name = str(step.get("action", "")).strip().lower()
+            # Skydive Auto-Yield: if user physically moves mouse > 120px before next step, pause cleanly.
+            if idx > 1 and last_mouse is not None and action_name not in {"wait", "focus_window"}:
+                cur_mouse = backend.mouse_position()
+                if cur_mouse is not None:
+                    dist = ((cur_mouse[0] - last_mouse[0]) ** 2 + (cur_mouse[1] - last_mouse[1]) ** 2) ** 0.5
+                    if dist > 120:
+                        logger.info("Auto-yield: user moved mouse %.0fpx", dist)
+                        backend.set_overlay(visible=False)
+                        results.append({
+                            "step": idx,
+                            "ok": False,
+                            "stopped": True,
+                            "error": "Auto-yield: user moved the mouse",
+                        })
+                        break
             backend.update_overlay_label(f"Step {idx}/{len(steps)} · {action_name}")
             if action_name == "focus_window":
                 pinned_window_id = str(step["window_id"])
@@ -339,6 +355,7 @@ def run_steps(steps: List[Dict[str, Any]], stop_on_error: bool = True, return_di
                         highlight_bounds=elem.bounds,
                     )
             summary = _execute_step(step)
+            last_mouse = backend.mouse_position()
             logger.info("Batch step %d/%d ok: %s", idx, len(steps), summary)
             results.append({"step": idx, "ok": True, "summary": summary})
         except (ActionCancelled, SafetyViolation) as exc:
@@ -528,6 +545,97 @@ def browser_close():
         pass
     logger.info("Closed CDP browser session")
     return {"closed": True}
+
+
+@mcp.tool()
+def browser_guide(ref: str, label: str = "Look here", duration: float = 4.0):
+    """Highlight a DOM element inside the active CDP browser tab with a spotlight ring and tooltip."""
+    canceller.check()
+    _show_browser_overlay(f"Guide · {label[:24]}")
+    return browser.guide_ref(ref, label=label, duration=duration)
+
+
+# ---------------------------------------------------------------------------
+# Skydive Guide Mode (point, highlight, annotate, walkthrough — no clicking!)
+# ---------------------------------------------------------------------------
+
+@mcp.tool()
+def guide_point(x: int, y: int, label: str = "Look here", duration: float = 4.0):
+    """Glide the custom AI arrow to a screen point with a pulsing spotlight ring & tooltip (does not click)."""
+    canceller.check()
+    rx, ry = backend.real_point(x, y)
+    ok = backend.guide_point(rx, ry, label=label)
+    logger.info("guide_point %d,%d %r", x, y, label)
+    if duration > 0:
+        time.sleep(min(float(duration), 10.0))
+    return {"ok": ok, "guided": [x, y], "label": label}
+
+
+@mcp.tool()
+def guide_element(ref: str, label: str = "", duration: float = 4.0):
+    """Highlight and point at an accessibility element ref from get_ui_tree() without clicking."""
+    canceller.check()
+    elem = ax_tracker.get_element(ref)
+    if elem is None:
+        raise ValueError(f"Unknown element ref '{ref}'. Call get_ui_tree() first.")
+    cx, cy = elem.center
+    tip = label or f"{elem.role}: {elem.title}"
+    ok = backend.guide_point(cx, cy, label=tip, bounds=elem.bounds)
+    logger.info("guide_element %s %r", ref, tip)
+    if duration > 0:
+        time.sleep(min(float(duration), 10.0))
+    return {"ok": ok, "ref": ref, "label": tip, "bounds": list(elem.bounds)}
+
+
+@mcp.tool()
+def annotate_screen(items: List[Dict[str, Any]], label: str = "Guide"):
+    """Draw temporary click-through numbered badges, boxes, and callouts on screen.
+
+    Each item accepts: {"x": int, "y": int, "w": int, "h": int, "label": str, "badge": str}.
+    """
+    canceller.check()
+    normalized = []
+    for idx, item in enumerate(items, start=1):
+        normalized.append({
+            "x": float(item.get("x", 0)),
+            "y": float(item.get("y", 0)),
+            "w": float(item.get("w", 0)),
+            "h": float(item.get("h", 0)),
+            "label": str(item.get("label", "")),
+            "badge": str(item.get("badge", idx)),
+        })
+    ok = backend.set_annotations(normalized, label=label)
+    logger.info("annotate_screen count=%d", len(normalized))
+    return {"ok": ok, "count": len(normalized)}
+
+
+@mcp.tool()
+def clear_annotations():
+    """Clear all on-screen Skydive annotations, tooltip callouts, and spotlight ring."""
+    ok = backend.clear_annotations()
+    return {"ok": ok, "cleared": True}
+
+
+@mcp.tool()
+def guide_walkthrough(steps: List[Dict[str, Any]], delay: float = 2.0):
+    """Play a multi-step visual guide over the screen (each step: {x, y, label, w?, h?})."""
+    shown = 0
+    clamped_delay = min(max(float(delay), 0.5), 8.0)
+    for idx, step in enumerate(steps, start=1):
+        canceller.check()
+        x = int(step.get("x", 0))
+        y = int(step.get("y", 0))
+        w = int(step.get("w", 0))
+        h = int(step.get("h", 0))
+        tip = str(step.get("label", f"Step {idx}/{len(steps)}"))
+        bounds = (x, y, w, h) if w > 0 and h > 0 else None
+        backend.guide_point(x, y, label=f"{idx}/{len(steps)} · {tip}", bounds=bounds)
+        shown += 1
+        end = time.time() + clamped_delay
+        while time.time() < end:
+            canceller.check()
+            time.sleep(0.1)
+    return {"ok": True, "steps_shown": shown}
 
 
 # ---------------------------------------------------------------------------

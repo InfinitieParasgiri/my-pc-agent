@@ -312,12 +312,34 @@ final class OverlayView: NSView {
     var breathPhase: CGFloat = 0.0     // subtle breathing edge glow
     var highlightRect: NSRect? = nil   // target element highlight box
     var highlightAlpha: CGFloat = 0.0
+    var tooltipText: String = ""       // floating Skydive callout next to arrow
+    var spotlightMode: Bool = false    // pulsing spotlight ring at cursor tip
+    var annotations: [[String: Any]] = []  // numbered badges + boxes + callouts
+    var cursorVel: CGPoint = .zero     // spring physics velocity
+    var cursorTrail: [CGPoint] = []    // subtle fading glow trail
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
 
         // Subtle breathing white glow (0.82 .. 1.08)
         let pulse = 0.95 + 0.13 * sin(breathPhase)
+
+        // 1) True Skydive Spotlight Dim Mask (cuts a bright hole around the guided target)
+        if spotlightMode && showCursor {
+            let dimPath = NSBezierPath(rect: bounds)
+            let holeRect: NSRect
+            if let hr = highlightRect, hr.width > 6, hr.height > 6 {
+                holeRect = hr.insetBy(dx: -8, dy: -8)
+                dimPath.append(NSBezierPath(roundedRect: holeRect, xRadius: 12, yRadius: 12))
+            } else {
+                let rad: CGFloat = 46
+                holeRect = NSRect(x: cursorPos.x - rad, y: cursorPos.y - rad, width: rad * 2, height: rad * 2)
+                dimPath.append(NSBezierPath(ovalIn: holeRect))
+            }
+            dimPath.windingRule = .evenOdd
+            NSColor(calibratedWhite: 0.04, alpha: 0.28).setFill()
+            dimPath.fill()
+        }
 
         // Smooth 4-edge white gradient fade (zero chunky corner radius, Apple Intelligence-style glow)
         let glowSize: CGFloat = 34
@@ -355,15 +377,17 @@ final class OverlayView: NSView {
             box.stroke()
         }
 
-        // Frosted white-tinted status pill centered at the top
+        // Frosted white-tinted status pill with 3-dot animated wave (green checkmark on Done)
         if !labelText.isEmpty {
-            let displayText = "✦  \(labelText)  ·  Esc to stop"
+            let isDone = labelText.lowercased().hasPrefix("done")
+            let displayText = isDone ? "✓  \(labelText)" : "\(labelText)  ·  2×Esc stop"
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: NSFont.systemFont(ofSize: 12, weight: .semibold),
                 .foregroundColor: NSColor(calibratedWhite: 0.10, alpha: 0.95),
             ]
             let size = (displayText as NSString).size(withAttributes: attrs)
-            let pillW = size.width + 26
+            let leadW: CGFloat = isDone ? 0 : 28
+            let pillW = size.width + 26 + leadW
             let pillH = size.height + 12
             let pillX = max(16, (bounds.width - pillW) / 2)
             let pillY = bounds.height - borderThickness - pillH - 10
@@ -376,20 +400,134 @@ final class OverlayView: NSView {
             shadow.shadowBlurRadius = 12
             shadow.shadowOffset = NSSize(width: 0, height: -2)
             shadow.set()
-            NSColor(calibratedWhite: 0.97, alpha: 0.88).setFill()
+            NSColor(calibratedWhite: 0.97, alpha: 0.90).setFill()
             pill.fill()
             NSGraphicsContext.restoreGraphicsState()
 
-            NSColor(calibratedWhite: 1.0, alpha: 0.90).setStroke()
-            pill.lineWidth = 1.2
+            if isDone {
+                NSColor(calibratedRed: 0.18, green: 0.78, blue: 0.45, alpha: 0.95).setStroke()
+            } else {
+                NSColor(calibratedWhite: 1.0, alpha: 0.92).setStroke()
+            }
+            pill.lineWidth = 1.4
             pill.stroke()
 
-            (displayText as NSString).draw(at: NSPoint(x: pillRect.minX + 13, y: pillRect.minY + 6), withAttributes: attrs)
+            if !isDone {
+                for i in 0..<3 {
+                    let wave = sin(breathPhase * 2.4 - CGFloat(i) * 0.9)
+                    let dotR: CGFloat = 2.6 + max(0, wave) * 1.1
+                    let dotX = pillRect.minX + 14 + CGFloat(i) * 8.5
+                    let dotY = pillRect.midY + wave * 2.2
+                    let dot = NSBezierPath(ovalIn: NSRect(x: dotX - dotR, y: dotY - dotR, width: dotR * 2, height: dotR * 2))
+                    NSColor(calibratedRed: 0.18, green: 0.56, blue: 0.98, alpha: 0.65 + max(0, wave) * 0.35).setFill()
+                    dot.fill()
+                }
+            }
+
+            (displayText as NSString).draw(at: NSPoint(x: pillRect.minX + 13 + leadW, y: pillRect.minY + 6), withAttributes: attrs)
         }
 
-        // Smooth custom AI arrow + click ripple + subtle press scale
+        // Skydive screen annotations (numbered step badges + highlight boxes + callouts)
+        for item in annotations {
+            let ax = CGFloat((item["x"] as? Double) ?? 0)
+            let ay = CGFloat((item["y"] as? Double) ?? 0)
+            let aw = CGFloat((item["w"] as? Double) ?? 0)
+            let ah = CGFloat((item["h"] as? Double) ?? 0)
+            let alabel = (item["label"] as? String) ?? ""
+            let badge = (item["badge"] as? String) ?? ""
+
+            if aw > 4 && ah > 4 {
+                let aRect = NSRect(x: ax, y: ay, width: aw, height: ah)
+                let box = NSBezierPath(roundedRect: aRect.insetBy(dx: -3, dy: -3), xRadius: 8, yRadius: 8)
+                NSColor(calibratedRed: 0.25, green: 0.65, blue: 1.0, alpha: 0.14).setFill()
+                box.fill()
+                box.lineWidth = 2.2
+                NSColor(calibratedWhite: 1.0, alpha: 0.92).setStroke()
+                box.stroke()
+            }
+
+            if !badge.isEmpty {
+                let bRect = NSRect(x: ax - 12, y: ay + ah - 12, width: 26, height: 26)
+                let circle = NSBezierPath(ovalIn: bRect)
+                NSColor(calibratedRed: 0.10, green: 0.12, blue: 0.16, alpha: 0.95).setFill()
+                circle.fill()
+                circle.lineWidth = 1.8
+                NSColor(calibratedWhite: 1.0, alpha: 0.95).setStroke()
+                circle.stroke()
+                let bAttrs: [NSAttributedString.Key: Any] = [
+                    .font: NSFont.systemFont(ofSize: 12, weight: .bold),
+                    .foregroundColor: NSColor.white,
+                ]
+                let bSz = (badge as NSString).size(withAttributes: bAttrs)
+                (badge as NSString).draw(
+                    at: NSPoint(x: bRect.midX - bSz.width / 2, y: bRect.midY - bSz.height / 2),
+                    withAttributes: bAttrs
+                )
+            }
+
+            if !alabel.isEmpty {
+                let tAttrs: [NSAttributedString.Key: Any] = [
+                    .font: NSFont.systemFont(ofSize: 11.5, weight: .semibold),
+                    .foregroundColor: NSColor(calibratedWhite: 0.10, alpha: 0.96),
+                ]
+                let tSz = (alabel as NSString).size(withAttributes: tAttrs)
+                let cW = tSz.width + 20
+                let cH = tSz.height + 10
+                let cX = min(bounds.width - cW - 12, max(12, ax + 18))
+                let cY = min(bounds.height - cH - 12, max(12, ay + ah + 6))
+                let cRect = NSRect(x: cX, y: cY, width: cW, height: cH)
+                let bubble = NSBezierPath(roundedRect: cRect, xRadius: 8, yRadius: 8)
+                NSColor(calibratedWhite: 0.98, alpha: 0.94).setFill()
+                bubble.fill()
+                NSColor(calibratedWhite: 1.0, alpha: 0.98).setStroke()
+                bubble.lineWidth = 1.2
+                bubble.stroke()
+                (alabel as NSString).draw(at: NSPoint(x: cRect.minX + 10, y: cRect.minY + 5), withAttributes: tAttrs)
+            }
+        }
+
+        // Soft fading cursor trail
+        if showCursor && cursorTrail.count > 1 {
+            for (idx, pt) in cursorTrail.enumerated() {
+                let frac = CGFloat(idx + 1) / CGFloat(cursorTrail.count + 1)
+                let r = 3.0 + frac * 5.0
+                let dot = NSBezierPath(ovalIn: NSRect(x: pt.x - r, y: pt.y - r, width: r * 2, height: r * 2))
+                NSColor(calibratedRed: 0.35, green: 0.72, blue: 1.0, alpha: frac * 0.28).setFill()
+                dot.fill()
+            }
+        }
+
+        // Smooth custom AI arrow + click ripple + spotlight ring + tooltip callout
         if showCursor {
             let tip = cursorPos
+            if spotlightMode {
+                let sRad = 18 + 7 * abs(sin(breathPhase * 1.4))
+                let sRing = NSBezierPath(ovalIn: NSRect(x: tip.x - sRad, y: tip.y - sRad, width: sRad * 2, height: sRad * 2))
+                NSColor(calibratedRed: 0.30, green: 0.72, blue: 1.0, alpha: 0.18).setFill()
+                sRing.fill()
+                sRing.lineWidth = 2.4
+                NSColor(calibratedWhite: 1.0, alpha: 0.88).setStroke()
+                sRing.stroke()
+            }
+            if !tooltipText.isEmpty {
+                let ttAttrs: [NSAttributedString.Key: Any] = [
+                    .font: NSFont.systemFont(ofSize: 12, weight: .semibold),
+                    .foregroundColor: NSColor(calibratedWhite: 0.10, alpha: 0.96),
+                ]
+                let ttSz = (tooltipText as NSString).size(withAttributes: ttAttrs)
+                let ttW = ttSz.width + 22
+                let ttH = ttSz.height + 12
+                let ttX = min(bounds.width - ttW - 14, max(14, tip.x + 22))
+                let ttY = min(bounds.height - ttH - 14, max(14, tip.y - ttH / 2))
+                let ttRect = NSRect(x: ttX, y: ttY, width: ttW, height: ttH)
+                let bubble = NSBezierPath(roundedRect: ttRect, xRadius: ttH / 2, yRadius: ttH / 2)
+                NSColor(calibratedWhite: 0.98, alpha: 0.95).setFill()
+                bubble.fill()
+                NSColor(calibratedWhite: 1.0, alpha: 1.0).setStroke()
+                bubble.lineWidth = 1.4
+                bubble.stroke()
+                (tooltipText as NSString).draw(at: NSPoint(x: ttRect.minX + 11, y: ttRect.minY + 6), withAttributes: ttAttrs)
+            }
             if rippleProgress < 1.0 {
                 let r = 8 + rippleProgress * 30
                 let alpha = (1.0 - rippleProgress) * 0.85
@@ -483,6 +621,22 @@ final class PipPreviewView: NSView {
         let shortStatus = String(statusText.prefix(20))
         let subSize = (shortStatus as NSString).size(withAttributes: subAttrs)
         (shortStatus as NSString).draw(at: NSPoint(x: bounds.width - subSize.width - 12, y: bounds.height - 25), withAttributes: subAttrs)
+
+        // Subtle live progress bar when status contains "X/Y"
+        if let regex = try? NSRegularExpression(pattern: #"(\d+)\s*/\s*(\d+)"#),
+           let match = regex.firstMatch(in: statusText, range: NSRange(statusText.startIndex..., in: statusText)),
+           let r1 = Range(match.range(at: 1), in: statusText),
+           let r2 = Range(match.range(at: 2), in: statusText),
+           let cur = Double(statusText[r1]),
+           let tot = Double(statusText[r2]), tot > 0 {
+            let pct = max(0.05, min(1.0, cur / tot))
+            let track = NSRect(x: 10, y: 3, width: bounds.width - 20, height: 3)
+            NSColor(calibratedWhite: 0.78, alpha: 0.6).setFill()
+            NSBezierPath(roundedRect: track, xRadius: 1.5, yRadius: 1.5).fill()
+            let fillRect = NSRect(x: 10, y: 3, width: track.width * CGFloat(pct), height: 3)
+            NSColor(calibratedRed: 0.16, green: 0.72, blue: 0.42, alpha: 0.95).setFill()
+            NSBezierPath(roundedRect: fillRect, xRadius: 1.5, yRadius: 1.5).fill()
+        }
     }
 }
 
@@ -672,6 +826,20 @@ func cmdOverlayDaemon(stateFile: String) {
                 view.highlightAlpha = 1.0
             }
 
+            view.tooltipText = (obj["tooltip"] as? String) ?? ""
+            view.spotlightMode = (obj["spotlight"] as? Bool) ?? false
+
+            if let annRaw = obj["annotations"] as? [[String: Any]] {
+                view.annotations = annRaw.map { item in
+                    var copy = item
+                    let ay = (item["y"] as? Double) ?? 0
+                    let ah = (item["h"] as? Double) ?? 0
+                    copy["y"] = Double(screenFrame.height) - ay - ah - Double(window.frame.origin.y)
+                    copy["x"] = ((item["x"] as? Double) ?? 0) - Double(window.frame.origin.x)
+                    return copy
+                }
+            }
+
             if let cx = obj["cursor_x"] as? Double, let cy = obj["cursor_y"] as? Double {
                 let flippedCY = screenFrame.height - cy
                 let localX = cx - window.frame.origin.x
@@ -705,9 +873,24 @@ func cmdOverlayDaemon(stateFile: String) {
             view.breathPhase += 0.055
             pipView.pulsePhase += 0.09
             if view.showCursor {
+                // Critically-damped spring cursor physics (natural glide + subtle settle)
+                let stiffness: CGFloat = 0.19
+                let damping: CGFloat = 0.72
                 let dx = view.targetCursorPos.x - view.cursorPos.x
                 let dy = view.targetCursorPos.y - view.cursorPos.y
-                view.cursorPos = CGPoint(x: view.cursorPos.x + dx * 0.24, y: view.cursorPos.y + dy * 0.24)
+                view.cursorVel = CGPoint(
+                    x: (view.cursorVel.x + dx * stiffness) * damping,
+                    y: (view.cursorVel.y + dy * stiffness) * damping
+                )
+                view.cursorPos = CGPoint(x: view.cursorPos.x + view.cursorVel.x, y: view.cursorPos.y + view.cursorVel.y)
+                if hypot(view.cursorVel.x, view.cursorVel.y) > 1.2 {
+                    view.cursorTrail.append(view.cursorPos)
+                    if view.cursorTrail.count > 7 {
+                        view.cursorTrail.removeFirst()
+                    }
+                } else if !view.cursorTrail.isEmpty {
+                    view.cursorTrail.removeFirst()
+                }
             }
             if view.rippleProgress < 1.0 {
                 view.rippleProgress = min(1.0, view.rippleProgress + 0.042)

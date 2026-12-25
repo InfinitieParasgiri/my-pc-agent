@@ -39,3 +39,17 @@ Create `~/.my-pc-agent-policy.json`:
 ```
 
 Actions are logged in `~/my-pc-agent.log`. Use `sensitive=True` on `type_at`, `set_element_value`, or `browser_fill` to avoid logging details.
+
+## Skydive Live Mode (Optional Standalone Companion)
+Run real-time multimodal screen-watching control (with **Gemini** or **100% local offline Ollama** — zero extra required dependencies):
+
+```bash
+# Gemini (cloud, fast)
+GEMINI_API_KEY=YOUR_KEY python3 skydive_live.py --task "Show me where the New Tab button is"
+
+# Interactive mode (double-tap Esc anytime to stop; add SKYDIVE_VOICE=1 on macOS for spoken replies)
+GEMINI_API_KEY=YOUR_KEY python3 skydive_live.py
+
+# 100% free & offline with local Ollama
+python3 skydive_live.py --provider ollama --model qwen2.5vl --task "List open windows"
+```
