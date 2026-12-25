@@ -112,3 +112,8 @@
   - `python3 -m unittest discover -s tests -v`: **18/18 passed** (including RFC-6455 framing tests).
   - Live-verified headless CDP against `https://newsunitedmedia.com/`: connected, extracted **61 real DOM refs**, reported `0` console errors / `0` network errors, and captured a `78052`-byte PNG completely in the background.
   - Synced to `~/.gemini/config/plugins/my-pc-agent/`.
+
+## 2026-12-25 — Always Show White Glow Overlay + Mini PiP During CDP Browser Actions
+- **Fix:** Wired `_show_browser_overlay()` into `browser_open`, `browser_goto`, `browser_click`, `browser_fill`, `browser_scroll`, and auto-hide into `browser_close()` so the **4-edge white gradient glow + live bottom-right mini PiP card** stay visible automatically whenever `browser_*` runs (and default `--window-size=1440,900` for desktop layout).
+- **Files modified:** `browser_cdp.py`, `my_pc_agent.py`, `PROJECT_HISTORY.md`.
+- **Verification:** `py_compile` passed; `unittest` 18/18 passed; synced to global plugin.

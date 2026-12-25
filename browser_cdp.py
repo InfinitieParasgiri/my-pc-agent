@@ -410,6 +410,7 @@ class BrowserCdpEngine:
                 binary,
                 f"--remote-debugging-port={self.port}",
                 f"--user-data-dir={PROFILE_DIR}",
+                "--window-size=1440,900",
                 "--no-first-run",
                 "--no-default-browser-check",
                 "--disable-background-timer-throttling",

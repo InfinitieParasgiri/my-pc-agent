@@ -375,13 +375,34 @@ def run_steps(steps: List[Dict[str, Any]], stop_on_error: bool = True, return_di
 # Dual-mode CDP Browser Engine (single-tab, background, DOM refs, console/network)
 # ---------------------------------------------------------------------------
 
+def _show_browser_overlay(label: str) -> None:
+    """Keep the 4-edge white gradient glow + mini PiP card active during browser_* work."""
+    try:
+        win_id = None
+        for w in backend.list_windows():
+            title_l = (w.title or "").lower()
+            app_l = (w.app_name or "").lower()
+            if any(b in app_l for b in ("brave", "chrome", "edge", "chromium")):
+                win_id = w.window_id
+                if "news" in title_l or not w.is_active:
+                    break
+        backend.set_overlay(window_id=win_id, label=label, visible=True)
+    except Exception:
+        pass
+
+
 @mcp.tool()
 def browser_open(url: Optional[str] = None, headless: bool = False):
-    """Connect to (or launch) a Chromium browser over CDP in one dedicated tab."""
+    """Connect to (or launch) a visible Chromium browser over CDP in one dedicated tab."""
     canceller.check()
     info = browser.ensure_connected(headless=headless)
+    if not headless:
+        _show_browser_overlay("Browser · Opening...")
     if url:
-        return browser.goto(url)
+        res = browser.goto(url)
+        if not headless:
+            _show_browser_overlay(f"Browser · {res.get('title', 'Ready')[:28]}")
+        return res
     return info
 
 
@@ -394,9 +415,11 @@ def browser_tabs():
 
 @mcp.tool()
 def browser_goto(url: str, wait_ms: int = 1200):
-    """Navigate inside the SAME single tab in the background (no focus steal)."""
+    """Navigate inside the SAME single tab (no new tabs, overlay + PiP stay visible)."""
     canceller.check()
+    _show_browser_overlay("Browser · Loading page...")
     result = browser.goto(url, wait_ms=wait_ms)
+    _show_browser_overlay(f"Browser · {result.get('title', 'Loaded')[:28]}")
     logger.info("browser_goto %s (console_errs=%d, net_errs=%d)", url, result["console_errors"], result["network_errors"])
     return result
 
@@ -410,17 +433,20 @@ def browser_snapshot(max_items: int = 80):
 
 @mcp.tool()
 def browser_click(ref: str):
-    """Click a DOM element ref (e.g. 'b3') in the background without moving the mouse."""
+    """Click a DOM element ref (e.g. 'b3') directly inside the page DOM."""
     canceller.check()
+    _show_browser_overlay(f"Browser · Clicking {ref}")
     result = browser.click_ref(ref)
+    _show_browser_overlay(f"Browser · {result.get('title', 'Done')[:28]}")
     logger.info("browser_click %s -> %s", ref, result.get("url"))
     return result
 
 
 @mcp.tool()
 def browser_fill(ref: str, text: str, submit: bool = False, sensitive: bool = False):
-    """Fill an input/textarea ref (React/Vue-safe) in the background; optionally submit."""
+    """Fill an input/textarea ref (React/Vue-safe); optionally submit."""
     canceller.check()
+    _show_browser_overlay(f"Browser · Typing into {ref}")
     result = browser.fill_ref(ref, text, submit=submit)
     logger.info("browser_fill %s (%s)", ref, "sensitive" if sensitive else f"{len(text)} chars")
     return result
@@ -428,8 +454,9 @@ def browser_fill(ref: str, text: str, submit: bool = False, sensitive: bool = Fa
 
 @mcp.tool()
 def browser_scroll(direction: str = "down", pixels: int = 650):
-    """Scroll inside the active CDP browser tab in the background."""
+    """Scroll inside the active CDP browser tab."""
     canceller.check()
+    _show_browser_overlay(f"Browser · Scrolling {direction}")
     return browser.scroll(direction=direction, pixels=pixels)
 
 
@@ -463,8 +490,12 @@ def browser_screenshot():
 
 @mcp.tool()
 def browser_close():
-    """Close the CDP browser session cleanly."""
+    """Close the CDP browser session and hide the overlay cleanly."""
     browser.close()
+    try:
+        backend.set_overlay(visible=False)
+    except Exception:
+        pass
     logger.info("Closed CDP browser session")
     return {"closed": True}
 
